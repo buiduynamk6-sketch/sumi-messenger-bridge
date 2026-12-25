@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: sumi-messenger-bridge
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: FACEBOOK_PAGE_ID
+        value: "1485452681324442"
+      - key: META_VERIFY_TOKEN
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: PAGE_ACCESS_TOKEN
+        sync: false
+      - key: META_GRAPH_VERSION
+        value: v23.0
+      - key: SUMI_APP_BASE_URL
+        sync: false
+      - key: SUMI_INGEST_KEY
+        sync: false
+      - key: OUTBOX_POLL_MS
+        value: "10000"
