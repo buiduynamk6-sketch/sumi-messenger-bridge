@@ -167,4 +167,25 @@ test("khôi phục đặt bàn từ dữ liệu app khi cầu nối mất hàng 
   // Dạng lồng nhau vẫn nhận; dữ liệu thiếu thì báo lỗi rõ, không khôi phục bừa.
   assert.deepEqual(normalizeDecisionBooking({ booking: { ...good, email: "a@gmail.com" } }).errors, []);
   assert.ok(normalizeDecisionBooking({ id: "x" }).errors.length > 0);
+
+  // Dữ liệu app lệch chuẩn biểu mẫu web (số điện thoại ngắn, email không
+  // phải Gmail) vẫn khôi phục được để ghi quyết định; email sai bị bỏ
+  // thành no_email thay vì 404 làm mất mail.
+  const lax = normalizeDecisionBooking({
+    email: "khach@yahoo.com", name: "A", phone: "123",
+    people: 2, reservedFor: "2026-12-29T11:30:00.000Z",
+  });
+  assert.deepEqual(lax.errors, []);
+  assert.equal(lax.booking.email, "");
+  assert.equal(lax.booking.time, "18:30");
+
+  // Lồng nhau thiếu trường thì lấy dạng phẳng bù vào.
+  const merged = normalizeDecisionBooking({
+    email: "khach@gmail.com", name: "Nam", phone: "0912345678", people: 2,
+    reservedFor: "2026-12-29T11:30:00.000Z",
+    booking: { course: "SET SUMI" },
+  });
+  assert.deepEqual(merged.errors, []);
+  assert.equal(merged.booking.email, "khach@gmail.com");
+  assert.equal(merged.booking.course, "SET SUMI");
 });
