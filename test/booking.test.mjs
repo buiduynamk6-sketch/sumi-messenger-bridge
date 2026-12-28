@@ -36,3 +36,58 @@ test("tablePreference tùy chọn, cắt tối đa 60 ký tự, vào hàng đợ
   assert.equal(q.pull()[0].tablePreference, "Bàn 3");
   assert.equal(q.pull()[0].source, "web");
 });
+
+test("email/Gmail tùy chọn: trống được, đúng vào hàng đợi, sai bị chặn", () => {
+  assert.deepEqual(validateBooking(good).errors, []);
+  assert.equal(validateBooking(good).booking.email, "");
+  const withEmail = validateBooking({ ...good, email: "  Khach@Gmail.com ", idempotencyKey: "k-email" });
+  assert.deepEqual(withEmail.errors, []);
+  assert.equal(withEmail.booking.email, "khach@gmail.com");
+  assert.ok(validateBooking({ ...good, email: "khong-phai-email" }).errors.includes("email"));
+  assert.ok(validateBooking({ ...good, email: "a@b" }).errors.includes("email"));
+  const q = new BookingQueue();
+  q.add(withEmail.booking);
+  assert.equal(q.pull()[0].email, "khach@gmail.com");
+  // Nhóm trên 10 người vẫn là yêu cầu hợp lệ
+  assert.deepEqual(validateBooking({ ...good, people: "10+" }).errors, []);
+});
+
+import { bookingEmailConfigured, composeBookingDecisionEmail, sendBookingDecisionEmail } from "../src/booking-email.mjs";
+
+test("mail quyết định đặt bàn: chưa cấu hình/không Gmail thì không bịa đã gửi", async () => {
+  const booking = { ...good, people: "10+", email: "khach@gmail.com" };
+  assert.equal(bookingEmailConfigured({}), false);
+  assert.equal((await sendBookingDecisionEmail({ booking, decision: "accepted", config: {} })).emailStatus, "not_configured");
+  assert.equal((await sendBookingDecisionEmail({ booking: { ...booking, email: "" }, decision: "rejected", config: { resendApiKey: "k", from: "SUMI <a@b.vn>" } })).emailStatus, "no_email");
+  const okMail = composeBookingDecisionEmail(booking, "accepted", { tableName: "Bàn 3" });
+  assert.match(okMail.subject, /đã nhận bàn/);
+  assert.match(okMail.text, /Bàn 3/);
+  assert.match(okMail.text, /hơn 10 người/);
+  const noMail = composeBookingDecisionEmail(booking, "rejected", {});
+  assert.match(noMail.subject, /chưa nhận được bàn/);
+  assert.match(noMail.text, /hết bàn/);
+  let sentBody = null;
+  const sent = await sendBookingDecisionEmail({
+    booking, decision: "rejected", config: { resendApiKey: "k", from: "SUMI <datban@sumi.vn>" },
+    fetchImpl: async (url, opts) => { sentBody = JSON.parse(opts.body); return { ok: true, json: async () => ({ id: "mail-1" }) }; },
+  });
+  assert.equal(sent.emailStatus, "sent");
+  assert.equal(sent.emailId, "mail-1");
+  assert.deepEqual(sentBody.to, ["khach@gmail.com"]);
+  const failed = await sendBookingDecisionEmail({
+    booking, decision: "accepted", config: { resendApiKey: "k", from: "SUMI <datban@sumi.vn>" },
+    fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }),
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.emailStatus, "failed");
+});
+
+test("ghi quyết định nhận/từ chối + trạng thái mail vào hàng đợi", () => {
+  const q = new BookingQueue();
+  const { item } = q.add(validateBooking({ ...good, email: "khach@gmail.com", idempotencyKey: "k-decision" }).booking);
+  const updated = q.recordDecision(item.id, { decision: "rejected", reason: "hết bàn", emailStatus: "not_configured" });
+  assert.equal(updated.decision, "rejected");
+  assert.equal(updated.emailStatus, "not_configured");
+  assert.equal(q.findById(item.id).email, "khach@gmail.com");
+  assert.equal(q.recordDecision("khong-co", { decision: "accepted" }), null);
+});
