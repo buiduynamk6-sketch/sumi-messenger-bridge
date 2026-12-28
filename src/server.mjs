@@ -5,6 +5,7 @@ import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs"
 import { MenuStore } from "./menu.mjs";
 import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
 import { OWNER_PAGE_HTML } from "./owner-page.mjs";
+import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
 const config = {
   port: Number(process.env.PORT || 8080),
@@ -193,6 +194,28 @@ const server = http.createServer(async (req, res) => {
         return json(res, result.error ? 422 : 200, result);
       }
       return json(res, 405, { error: "method_not_allowed" });
+    }
+
+    // ---- Cổng quản lý thống nhất: app quản lý + chủ quán + QR LAN ----
+    if (url.pathname === "/manage" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        "x-robots-tag": "noindex,nofollow", "referrer-policy": "no-referrer" });
+      return res.end(MANAGE_PAGE_HTML);
+    }
+    if (url.pathname === "/manage/status" && req.method === "GET") {
+      cors(res, req);
+      const snap = menuStore.get();
+      return json(res, 200, {
+        ok: true,
+        links: MANAGE_LINKS,
+        menuSynced: Boolean(snap),
+        menuSyncedAt: snap?.syncedAt || null,
+        loyaltyDraft: config.loyaltyDraft,
+        earnVndPerPoint: config.loyaltyEarnVndPerPoint,
+        redeemPointValueVnd: config.loyaltyRedeemPointValueVnd,
+        ownerConfigured: Boolean(config.ownerAccessCode),
+        qrOrdering: "lan_only",
+      });
     }
 
     // ---- Khu riêng chủ quán: báo cáo kết ca POS LAN đẩy lên ----
