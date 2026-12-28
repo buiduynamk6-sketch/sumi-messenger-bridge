@@ -57,7 +57,19 @@ export class MenuStore {
   }
   set(input) {
     const menu = sanitizeMenuSnapshot(input);
-    if (!menu.items.length) return { error: "empty_menu" };
+    // Menu rỗng từ exe cũ/DB thiếu menu: bỏ qua, giữ nguyên bản web đang có,
+    // không trả 422 làm hàng đợi đồng bộ của exe kẹt retry empty_menu.
+    if (!menu.items.length) {
+      return {
+        ok: true,
+        ignored: true,
+        reason: "empty_menu",
+        unchanged: true,
+        version: this.snapshot?.version || 0,
+        itemCount: this.snapshot?.items?.length || 0,
+        syncedAt: this.snapshot?.syncedAt || null,
+      };
+    }
     const same = this.snapshot &&
       JSON.stringify(this.snapshot.categories) === JSON.stringify(menu.categories) &&
       JSON.stringify(this.snapshot.items) === JSON.stringify(menu.items);
