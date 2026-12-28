@@ -2,6 +2,9 @@ import http from "node:http";
 import { Bridge, MessengerClient, SumiAppClient, timingSafeEqualText, verifyMetaSignature } from "./bridge.mjs";
 import { BookingQueue, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
+import { MenuStore } from "./menu.mjs";
+import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
+import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 
 const config = {
   port: Number(process.env.PORT || 8080),
@@ -18,6 +21,9 @@ const config = {
   loyaltyEarnVndPerPoint: Number(process.env.LOYALTY_EARN_VND_PER_POINT || 10000),
   loyaltyRedeemPointValueVnd: Number(process.env.LOYALTY_REDEEM_POINT_VALUE_VND || 500),
   loyaltyDraft: process.env.LOYALTY_DRAFT !== "false",
+  menuDataFile: process.env.MENU_DATA_FILE || "",
+  ownerDataFile: process.env.OWNER_REPORT_DATA_FILE || "",
+  ownerAccessCode: process.env.OWNER_ACCESS_CODE || "",
 };
 
 const bridge = new Bridge({
@@ -31,6 +37,9 @@ const loyalty = new LoyaltyStore({
   dataFile: config.loyaltyDataFile,
   config: { earnVndPerPoint: config.loyaltyEarnVndPerPoint, redeemPointValueVnd: config.loyaltyRedeemPointValueVnd, draft: config.loyaltyDraft },
 });
+const menuStore = new MenuStore({ dataFile: config.menuDataFile });
+const ownerReports = new OwnerReportStore({ dataFile: config.ownerDataFile });
+const ownerLoginHits = new Map(); // ip -> timestamps, chống dò mã chủ quán
 const loyaltyHits = new Map(); // ip -> timestamps, chống dò PIN
 const bookingHits = new Map(); // ip -> timestamps, chống spam biểu mẫu web
 
@@ -158,6 +167,75 @@ const server = http.createServer(async (req, res) => {
         if (!payload?.id) return json(res, 400, { error: "missing_id" });
         const result = loyalty.ackRedeem(String(payload.id), { approved: Boolean(payload.approved), reason: payload.reason || "" });
         return json(res, result.error ? 404 : 200, result);
+      }
+      return json(res, 404, { error: "not_found" });
+    }
+
+    // ---- Thực đơn đồng bộ từ POS LAN ra web ----
+    // POS tại quán là nguồn chính của món/giá/hết món; app đẩy ảnh chụp
+    // thực đơn lên đây (khóa ingest), web khách đọc công khai. QR gọi món
+    // không đi qua cầu nối: QR chỉ dùng mạng LAN quán, trỏ thẳng máy chủ POS.
+    if (url.pathname === "/menu") {
+      cors(res, req);
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      if (req.method === "GET") {
+        const snap = menuStore.get();
+        if (!snap) return json(res, 404, { error: "menu_not_synced" });
+        return json(res, 200, { ok: true, ...snap });
+      }
+      if (req.method === "POST") {
+        if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+          return json(res, 403, { error: "forbidden" });
+        }
+        const payload = await readJson(req, 262144);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        const result = menuStore.set(payload);
+        return json(res, result.error ? 422 : 200, result);
+      }
+      return json(res, 405, { error: "method_not_allowed" });
+    }
+
+    // ---- Khu riêng chủ quán: báo cáo kết ca POS LAN đẩy lên ----
+    // Không link trên web khách, đăng nhập mã riêng mới xem. App đẩy báo
+    // cáo bằng khóa ingest; đọc báo cáo bắt buộc token phiên chủ quán.
+    if (url.pathname === "/owner" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        "x-robots-tag": "noindex,nofollow", "referrer-policy": "no-referrer" });
+      return res.end(OWNER_PAGE_HTML);
+    }
+    if (url.pathname.startsWith("/owner/")) {
+      if (url.pathname === "/owner/login" && req.method === "POST") {
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+        const now = Date.now();
+        const hits = (ownerLoginHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+        if (hits.length >= 10) return json(res, 429, { error: "rate_limited" });
+        hits.push(now); ownerLoginHits.set(ip, hits);
+        if (!config.ownerAccessCode) return json(res, 503, { error: "owner_code_not_set" });
+        const payload = await readJson(req);
+        if (!ownerCodeMatches(payload?.code, config.ownerAccessCode)) {
+          return json(res, 401, { error: "invalid_code" });
+        }
+        return json(res, 200, { ok: true, token: signOwnerToken(config.sumiIngestKey) });
+      }
+      if (url.pathname === "/owner/reports" && req.method === "POST") {
+        if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+          return json(res, 403, { error: "forbidden" });
+        }
+        const payload = await readJson(req, 1048576);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        const result = ownerReports.add(payload);
+        return json(res, result.error ? 422 : 200, result);
+      }
+      const ownerOk = verifyOwnerToken(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), config.sumiIngestKey);
+      if (!ownerOk) return json(res, 401, { error: "invalid_token" });
+      if (url.pathname === "/owner/reports" && req.method === "GET") {
+        return json(res, 200, { ok: true, reports: ownerReports.list() });
+      }
+      const detail = url.pathname.match(/^\/owner\/reports\/(.+)$/);
+      if (detail && req.method === "GET") {
+        const report = ownerReports.get(decodeURIComponent(detail[1]));
+        if (!report) return json(res, 404, { error: "not_found" });
+        return json(res, 200, { ok: true, report });
       }
       return json(res, 404, { error: "not_found" });
     }
