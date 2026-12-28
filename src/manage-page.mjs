@@ -2,7 +2,7 @@
 // Không giữ dữ liệu riêng: POS LAN là nguồn chính, app SUMI MANAGEMENT là
 // nơi vận hành, /owner là báo cáo kết ca, QR gọi món chỉ chạy trong WiFi quán.
 export const MANAGE_LINKS = {
-  managementApp: "https://muse.ai/s/sumi-management-jxd6xmyxv7bxlxkxf/zNcSfF0AeeiPkZ1Bh7jj3p1JcIGG0Eh3ACt_zOm3HAc",
+  managementApp: "/manage",
   ownerReports: "/owner",
   customerWeb: "https://sumi-yakiniku-son-la.onrender.com",
 };
@@ -27,8 +27,8 @@ a.btn{display:inline-block;margin-top:10px;background:var(--gold);color:#171106;
 <p>POS trong mạng LAN quán là nguồn chính. Ba web dưới đây dùng chung một hệ đồng bộ, không nhập dữ liệu hai nơi.</p>
 <section class="grid">
 <article class="card"><h2>1. Web app SUMI MANAGEMENT</h2>
-<p>Vận hành bàn, POS, bếp, thực đơn, kho, nhân viên, khách và đặt bàn. Tại quán ưu tiên mở bản POS trên máy chủ LAN; link này là bản web quản lý.</p>
-<a class="btn" href="${MANAGE_LINKS.managementApp}">Mở SUMI MANAGEMENT</a></article>
+<p>Vận hành bàn, POS, bếp, thực đơn, kho, nhân viên, khách và đặt bàn. Tại quán ưu tiên mở bản POS trên máy chủ LAN; exe POS tại quán đồng bộ qua cầu nối này.</p>
+<a class="btn" href="${MANAGE_LINKS.managementApp}">Xem trạng thái đồng bộ</a></article>
 <article class="card"><h2>2. Web chủ quán xem kết ca</h2>
 <p>Ở nhà xem báo cáo từng ngày POS đẩy lên sau kết ca. Phải nhập mã riêng chủ quán mới xem được.</p>
 <a class="btn" href="/owner">Mở khu chủ quán</a></article>
