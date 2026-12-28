@@ -4,6 +4,7 @@ import { BookingQueue, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
 import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
+import { EmployeeStore, signEmployeeToken, verifyEmployeeToken } from "./employee.mjs";
 import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
@@ -24,6 +25,7 @@ const config = {
   loyaltyDraft: process.env.LOYALTY_DRAFT !== "false",
   menuDataFile: process.env.MENU_DATA_FILE || "",
   ownerDataFile: process.env.OWNER_REPORT_DATA_FILE || "",
+  employeeDataFile: process.env.EMPLOYEE_DATA_FILE || "",
   ownerAccessCode: process.env.OWNER_ACCESS_CODE || "",
 };
 
@@ -40,7 +42,9 @@ const loyalty = new LoyaltyStore({
 });
 const menuStore = new MenuStore({ dataFile: config.menuDataFile });
 const ownerReports = new OwnerReportStore({ dataFile: config.ownerDataFile });
+const employees = new EmployeeStore({ dataFile: config.employeeDataFile });
 const ownerLoginHits = new Map(); // ip -> timestamps, chống dò mã chủ quán
+const employeeLoginHits = new Map(); // ip -> timestamps, chống dò mật khẩu nhân viên
 const loyaltyHits = new Map(); // ip -> timestamps, chống dò PIN
 const bookingHits = new Map(); // ip -> timestamps, chống spam biểu mẫu web
 
@@ -196,6 +200,66 @@ const server = http.createServer(async (req, res) => {
       return json(res, 405, { error: "method_not_allowed" });
     }
 
+    // ---- Web nhân viên: exe đẩy ảnh chụp, nhân viên đăng nhập tài khoản app ----
+    // Nhân viên chỉ xem dữ liệu của chính mình. Yêu cầu từ web vào hàng đợi
+    // cho exe kéo về nhập rồi ack; passwordHash không bao giờ trả ra.
+    if (url.pathname.startsWith("/employee/")) {
+      cors(res, req);
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      const ingestOk = config.sumiIngestKey && timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey);
+      if (url.pathname === "/employee/snapshot" && req.method === "POST") {
+        if (!ingestOk) return json(res, 403, { error: "forbidden" });
+        const payload = await readJson(req, 2097152);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        const result = employees.setSnapshot(payload);
+        return json(res, result.error ? 422 : 200, result);
+      }
+      if (url.pathname === "/employee/queue" && req.method === "GET") {
+        if (!ingestOk) return json(res, 403, { error: "forbidden" });
+        return json(res, 200, { ok: true, items: employees.queue(100) });
+      }
+      if (url.pathname === "/employee/ack" && req.method === "POST") {
+        if (!ingestOk) return json(res, 403, { error: "forbidden" });
+        const payload = await readJson(req);
+        if (!payload?.id) return json(res, 400, { error: "missing_id" });
+        const result = employees.ack(String(payload.id), payload.kiboId || "");
+        return json(res, result.error ? 404 : 200, result);
+      }
+      if (url.pathname === "/employee/login" && req.method === "POST") {
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+        const now = Date.now();
+        const hits = (employeeLoginHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+        if (hits.length >= 10) return json(res, 429, { error: "rate_limited" });
+        hits.push(now); employeeLoginHits.set(ip, hits);
+        if (!config.sumiIngestKey) return json(res, 503, { error: "employee_not_configured" });
+        const payload = await readJson(req);
+        const employee = payload ? employees.login(payload.username, payload.password) : null;
+        if (!employee) return json(res, 401, { error: "invalid_credentials" });
+        return json(res, 200, {
+          ok: true,
+          token: signEmployeeToken(employee, config.sumiIngestKey),
+          employee: { staffId: employee.staffId, displayName: employee.displayName, position: employee.position },
+        });
+      }
+      const session = verifyEmployeeToken(
+        String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), config.sumiIngestKey);
+      if (!session) return json(res, 401, { error: "invalid_token" });
+      if (url.pathname === "/employee/me" && req.method === "GET") {
+        const me = employees.me(session.staffId);
+        if (!me) return json(res, 401, { error: "invalid_token" });
+        return json(res, 200, { ok: true, ...me });
+      }
+      if (url.pathname === "/employee/requests" && req.method === "POST") {
+        const payload = await readJson(req);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        const result = employees.createRequest(session.staffId, payload);
+        if (result.error) return json(res, result.error === "not_found" ? 401 : 422, { error: result.error });
+        return json(res, result.duplicate ? 200 : 201,
+          { ok: true, id: result.id, status: result.status, duplicate: result.duplicate });
+      }
+      return json(res, 404, { error: "not_found" });
+    }
+
     // ---- Cổng quản lý thống nhất: app quản lý + chủ quán + QR LAN ----
     if (url.pathname === "/manage" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
@@ -214,6 +278,7 @@ const server = http.createServer(async (req, res) => {
         earnVndPerPoint: config.loyaltyEarnVndPerPoint,
         redeemPointValueVnd: config.loyaltyRedeemPointValueVnd,
         ownerConfigured: Boolean(config.ownerAccessCode),
+        employeeSyncedAt: employees.snapshot?.syncedAt || null,
         qrOrdering: "lan_only",
       });
     }
