@@ -25,8 +25,11 @@ export function parseFromAddress(from) {
   return { name: "SUMI YAKINIKU", email: String(from || "").trim() };
 }
 
-function peopleLabel(people) {
-  return people === "10+" ? "hơn 10 người (nhóm đông)" : `${people} người`;
+function peopleLabel(booking) {
+  if (booking.people === "10+") {
+    return booking.peopleExact ? `${booking.peopleExact} người (nhóm đông)` : "hơn 10 người (nhóm đông)";
+  }
+  return `${booking.people} người`;
 }
 function dateVi(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
@@ -45,7 +48,7 @@ export function composeBookingDecisionEmail(booking, decision, extra = {}) {
         ``,
         `SUMI YAKINIKU đã nhận bàn cho bạn:`,
         `- Ngày giờ: ${when} (buổi tối)`,
-        `- Số người: ${peopleLabel(booking.people)}`,
+        `- Số người: ${peopleLabel(booking)}`,
         ...(extra.tableName ? [`- Bàn: ${extra.tableName}`] : []),
         ...(booking.course ? [`- Set dự kiến: ${booking.course}`] : []),
         ``,
@@ -58,7 +61,7 @@ export function composeBookingDecisionEmail(booking, decision, extra = {}) {
         ``,
         `SUMI YAKINIKU xin lỗi, quán chưa nhận được bàn cho yêu cầu của bạn:`,
         `- Ngày giờ bạn chọn: ${when} (buổi tối)`,
-        `- Số người: ${peopleLabel(booking.people)}`,
+        `- Số người: ${peopleLabel(booking)}`,
         `- Lý do: ${extra.reason || "khung giờ này quán đã hết bàn"}.`,
         ``,
         `Bạn chọn giúp quán một khung giờ buổi tối khác trên web đặt bàn, hoặc nhắn Messenger để quán xếp giờ còn bàn cho bạn nhé. Buổi trưa quán chỉ nhận đặt qua điện thoại.`,

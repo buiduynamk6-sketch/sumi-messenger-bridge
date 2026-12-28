@@ -39,6 +39,41 @@ export function validateBooking(input) {
   return { booking: b, errors };
 }
 
+// App/exe gửi quyết định kèm dữ liệu đặt bàn của chính app để cầu nối
+// vẫn gửi mail khi hàng đợi bị mất lúc Render deploy/khởi động lại (đĩa
+// free là tạm). Nhận cả hai dạng: booking lồng nhau {date,time,people...}
+// và dạng phẳng exe 3.12.0 đang gửi {email,name,phone,people:number,
+// reservedFor:ISO}. Giờ trong mail luôn là giờ Việt Nam của quán.
+export function normalizeDecisionBooking(payload) {
+  const src = payload?.booking && typeof payload.booking === "object" ? payload.booking : payload;
+  if (!src || typeof src !== "object") return { booking: null, errors: ["booking"] };
+  let { date, time } = src;
+  if ((!date || !time) && src.reservedFor) {
+    const when = new Date(src.reservedFor);
+    if (!Number.isNaN(when.getTime())) {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(when);
+      const get = (t) => parts.find((p) => p.type === t)?.value || "";
+      date = `${get("year")}-${get("month")}-${get("day")}`;
+      time = `${get("hour")}:${get("minute")}`;
+    }
+  }
+  const count = Math.floor(Number(src.peopleExact ?? src.guestCount ?? src.people));
+  const people = src.people === "10+" || count > 10 ? "10+" : String(count || src.people || "");
+  return validateBooking({
+    date, time, people,
+    peopleExact: people === "10+" ? count : null,
+    name: src.name ?? src.guestName,
+    phone: src.phone ?? src.guestPhone,
+    email: src.email ?? src.guestEmail,
+    course: src.course || "",
+    tablePreference: src.tablePreference || "",
+    note: src.note || "",
+  });
+}
+
 export class BookingQueue {
   constructor({ maxSize = 200, dataFile = "" } = {}) {
     this.items = [];
@@ -87,6 +122,29 @@ export class BookingQueue {
   }
   findById(id) {
     return this.items.find((i) => i.id === id) || null;
+  }
+  // Khôi phục một đặt bàn app đã kéo về nhưng cầu nối đã mất (deploy lại):
+  // giữ nguyên id gốc, đánh dấu acked để không kéo lại thành đặt bàn mới,
+  // chống trùng theo id nên bấm quyết định lại không tạo bản ghi thứ hai.
+  restore(id, booking) {
+    const existing = this.findById(id);
+    if (existing) return { item: existing, duplicate: true };
+    const { source, ...rest } = booking;
+    const item = {
+      id: String(id),
+      source: source === "messenger" ? "messenger" : "web",
+      status: "acked",
+      ackedAt: new Date().toISOString(),
+      restoredFromApp: true,
+      createdAt: new Date().toISOString(),
+      tablePreference: "",
+      email: "",
+      ...rest,
+      idempotencyKey: `decision-${id}`,
+    };
+    this.items.push(item);
+    this.save();
+    return { item, duplicate: false };
   }
   // Ghi quyết định nhận/từ chối của quán + trạng thái gửi mail cho khách.
   recordDecision(id, { decision, reason = "", tableName = "", emailStatus = "", emailId = "" } = {}) {

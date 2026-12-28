@@ -1,7 +1,7 @@
 import http from "node:http";
 import path from "node:path";
 import { Bridge, MessengerClient, MessengerInbox, SumiAppClient, timingSafeEqualText, verifyMetaSignature, verifyWebhookChallenge } from "./bridge.mjs";
-import { BookingQueue, validateBooking } from "./booking.mjs";
+import { BookingQueue, normalizeDecisionBooking, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
 import { AvailabilityStore } from "./availability.mjs";
@@ -203,7 +203,18 @@ const server = http.createServer(async (req, res) => {
       if (!payload?.id || !["accepted", "rejected"].includes(decision)) {
         return json(res, 422, { error: "invalid_decision" });
       }
-      const item = bookingQueue.findById(String(payload.id));
+      let item = bookingQueue.findById(String(payload.id));
+      if (!item) {
+        // Cầu nối deploy/khởi động lại (đĩa tạm Render) có thể mất hàng
+        // đợi; app gửi kèm dữ liệu đặt bàn (lồng nhau hoặc phẳng như exe
+        // 3.12.0) thì khôi phục đúng id gốc để vẫn gửi mail, không 404.
+        const { booking, errors } = normalizeDecisionBooking(payload);
+        if (!errors.length) item = bookingQueue.restore(String(payload.id), booking).item;
+      } else if (!item.email && payload.email) {
+        // Bản ghi còn nhưng thiếu Gmail (dữ liệu cũ): lấy Gmail app gửi kèm.
+        const { booking, errors } = normalizeDecisionBooking(payload);
+        if (!errors.length && booking.email) { item.email = booking.email; bookingQueue.save(); }
+      }
       if (!item) return json(res, 404, { error: "booking_not_found" });
       const extra = {
         reason: String(payload.reason || "").slice(0, 200),
