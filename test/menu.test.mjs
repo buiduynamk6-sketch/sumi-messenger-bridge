@@ -36,12 +36,18 @@ test("POS đẩy thực đơn, web đọc bản mới nhất, không lọt giá 
   assert.equal(s.get().items[0].soldOut, true);
 });
 
-test("thực đơn rỗng bị chặn, dữ liệu bền qua khởi động lại", () => {
+test("thực đơn rỗng bị bỏ qua không kẹt hàng đợi, dữ liệu bền qua khởi động lại", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sumi-menu-"));
   const file = path.join(dir, "menu.json");
   const s = new MenuStore({ dataFile: file });
-  assert.equal(s.set({ categories: [], items: [] }).error, "empty_menu");
+  const empty = s.set({ categories: [], items: [] });
+  assert.equal(empty.ok, true);
+  assert.equal(empty.ignored, true);
+  assert.equal(empty.reason, "empty_menu");
+  assert.equal(s.get(), null);
   s.set(MENU);
+  assert.equal(s.set({ categories: [], items: [] }).ignored, true);
+  assert.equal(s.get().items.length, 2);
   const s2 = new MenuStore({ dataFile: file });
   assert.equal(s2.get().items.length, 2);
   assert.equal(s2.get().version, 1);
