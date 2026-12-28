@@ -162,7 +162,12 @@ export class AvailabilityStore {
       ...d,
       slots: d.slots.map((s) => {
         const slot = { ...s, webBookable: this.isWebBookableTime(s.time) && !d.closed };
-        if (n != null && s.maxPeople != null && n > s.maxPeople && slot.status === "available") {
+        if (n != null && n > 10 && slot.status === "available") {
+          // Nhóm trên 10 người vẫn gửi yêu cầu được: quán liên hệ xác
+          // nhận ghép bàn, không báo hết bàn chỉ vì vượt maxPeople.
+          slot.largeGroup = true;
+          slot.reason = "large_group_contact";
+        } else if (n != null && s.maxPeople != null && n > s.maxPeople && slot.status === "available") {
           slot.status = "full";
           slot.reason = "not_enough_seats";
         }

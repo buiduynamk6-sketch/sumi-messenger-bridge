@@ -17,6 +17,8 @@ export function validateBooking(input) {
     people: String(input?.people || "").trim(),
     name: String(input?.name || "").trim().slice(0, 80),
     phone: String(input?.phone || "").trim().slice(0, 24),
+    // Gmail/email tùy chọn: để trống được, điền thì phải đúng định dạng.
+    email: String(input?.email || "").trim().toLowerCase().slice(0, 120),
     course: String(input?.course || "").trim().slice(0, 120),
     // Khu vực/bàn mong muốn: tùy chọn, tối đa 60 ký tự, bỏ ký tự điều khiển.
     tablePreference: String(input?.tablePreference || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 60),
@@ -28,6 +30,7 @@ export function validateBooking(input) {
   if (!/^([1-9]|10|10\+)$/.test(b.people)) errors.push("people");
   if (b.name.length < 2) errors.push("name");
   if (!/^[+0-9][0-9 .()-]{7,}$/.test(b.phone)) errors.push("phone");
+  if (b.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(b.email)) errors.push("email");
   return { booking: b, errors };
 }
 
@@ -70,11 +73,28 @@ export class BookingQueue {
       status: "pending",
       createdAt: new Date().toISOString(),
       tablePreference: "",
+      email: "",
       ...rest,
     };
     this.items.push(item);
     this.save();
     return { item, duplicate: false };
+  }
+  findById(id) {
+    return this.items.find((i) => i.id === id) || null;
+  }
+  // Ghi quyết định nhận/từ chối của quán + trạng thái gửi mail cho khách.
+  recordDecision(id, { decision, reason = "", tableName = "", emailStatus = "", emailId = "" } = {}) {
+    const item = this.findById(id);
+    if (!item) return null;
+    item.decision = decision;
+    item.decisionReason = String(reason || "").slice(0, 200);
+    item.decisionTableName = String(tableName || "").slice(0, 60);
+    item.decisionAt = new Date().toISOString();
+    if (emailStatus) item.emailStatus = emailStatus;
+    if (emailId) item.emailId = emailId;
+    this.save();
+    return item;
   }
   pull(limit = 20) {
     return this.items.filter((i) => i.status === "pending").slice(0, limit);

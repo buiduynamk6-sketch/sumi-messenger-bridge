@@ -320,7 +320,7 @@ export function parseBookingText(text, { receivedAt = new Date().toISOString(), 
   else if (/yên tĩnh|yen tinh|trong nhà|trong nha/.test(lower)) tablePreference = "Trong nhà yên tĩnh";
   else if (tableMatch) tablePreference = `Bàn ${Number(tableMatch[1])}`;
 
-  const booking = { date, time, people, name: name.slice(0, 80), phone, course: "", tablePreference, note: raw.slice(0, 500) };
+  const booking = { date, time, people, name: name.slice(0, 80), phone, email: "", course: "", tablePreference, note: raw.slice(0, 500) };
   const { errors } = validateBooking(booking);
   const missing = errors.filter((f) => MISSING_LABELS[f]);
   const fieldCount = [date, time, people, phone].filter(Boolean).length;

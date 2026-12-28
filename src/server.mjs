@@ -5,6 +5,7 @@ import { BookingQueue, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
 import { AvailabilityStore } from "./availability.mjs";
+import { bookingEmailConfigured, sendBookingDecisionEmail } from "./booking-email.mjs";
 import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
 import { EmployeeStore, signEmployeeToken, verifyEmployeeToken } from "./employee.mjs";
 import { OwnerBackupStore } from "./owner-backup.mjs";
@@ -37,6 +38,13 @@ const config = {
   bookingDataFile: process.env.BOOKING_DATA_FILE || path.join(process.cwd(), "data", "booking.json"),
   messengerDataFile: process.env.MESSENGER_DATA_FILE || path.join(process.cwd(), "data", "messenger.json"),
   ownerBackupDataFile: process.env.OWNER_BACKUP_DATA_FILE || path.join(process.cwd(), "data", "owner-backups.json"),
+  // Mail xác nhận/từ chối đặt bàn qua Resend; chưa đặt hai biến đầu
+  // thì không gửi mail và app được báo rõ emailStatus:not_configured.
+  bookingEmail: {
+    resendApiKey: process.env.RESEND_API_KEY || "",
+    from: process.env.BOOKING_EMAIL_FROM || "",
+    replyTo: process.env.BOOKING_EMAIL_REPLY_TO || "",
+  },
 };
 
 // Messenger chỉ coi là đã cấu hình khi đủ verify token + app secret +
@@ -174,6 +182,45 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: bookingQueue.ack(String(payload.id)) });
       }
       return json(res, 405, { error: "method_not_allowed" });
+    }
+
+    // ---- Quyết định nhận/từ chối bàn từ app -> mail về Gmail khách ----
+    // App bấm Đồng ý nhận bàn / Từ chối (hết bàn) gọi POST /booking/decision
+    // {id, decision:"accepted"|"rejected", reason?, tableName?} kèm khóa
+    // ingest. Khách có Gmail + mail đã cấu hình thì gửi thật qua Resend;
+    // chưa cấu hình trả emailStatus:"not_configured" (không bịa đã gửi),
+    // khách không điền Gmail trả "no_email". Gửi lại cùng quyết định đã
+    // gửi thành công thì duplicate:true, không gửi mail hai lần.
+    if (url.pathname === "/booking/decision") {
+      if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+        return json(res, 403, { error: "forbidden" });
+      }
+      if (req.method !== "POST") return json(res, 405, { error: "method_not_allowed" });
+      const payload = await readJson(req);
+      const decision = String(payload?.decision || "");
+      if (!payload?.id || !["accepted", "rejected"].includes(decision)) {
+        return json(res, 422, { error: "invalid_decision" });
+      }
+      const item = bookingQueue.findById(String(payload.id));
+      if (!item) return json(res, 404, { error: "booking_not_found" });
+      const extra = {
+        reason: String(payload.reason || "").slice(0, 200),
+        tableName: String(payload.tableName || "").slice(0, 60),
+      };
+      if (item.decision === decision && item.emailStatus === "sent") {
+        return json(res, 200, { ok: true, id: item.id, decision, emailStatus: "sent", duplicate: true });
+      }
+      const sent = await sendBookingDecisionEmail({
+        booking: item, decision, extra, config: config.bookingEmail,
+      });
+      bookingQueue.recordDecision(item.id, {
+        decision, ...extra, emailStatus: sent.emailStatus, emailId: sent.emailId || "",
+      });
+      return json(res, sent.ok ? 200 : 502, {
+        ok: sent.ok, id: item.id, decision,
+        emailStatus: sent.emailStatus, duplicate: false,
+        ...(sent.error ? { error: sent.error } : {}),
+      });
     }
 
     // ---- Tích điểm: app là nguồn chính, cầu nối giữ bản sao + hàng đợi đổi điểm ----
@@ -390,6 +437,7 @@ const server = http.createServer(async (req, res) => {
         availabilitySynced: Boolean(availability.snapshot),
         availabilitySyncedAt: availability.snapshot?.syncedAt || null,
         bookingEvening: availability.eveningWindow(),
+        bookingEmailConfigured: bookingEmailConfigured(config.bookingEmail),
         menuSyncedAt: snap?.syncedAt || null,
         loyaltyDraft: config.loyaltyDraft,
         earnVndPerPoint: config.loyaltyEarnVndPerPoint,
