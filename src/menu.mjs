@@ -32,7 +32,7 @@ export function sanitizeMenuSnapshot(input) {
           halfPrice: i.halfPrice == null ? null : Math.max(0, Math.floor(num(i.halfPrice))),
           halfSoldOut: Boolean(i.halfSoldOut),
         }))
-        .filter((i) => i.id > 0 && i.name)
+        .filter((i) => i.id > 0 && i.name && i.price > 0 && i.price < 900000 && !/emlin|test|thử|mẫu thử/i.test(i.name))
     : [];
   return { categories, items };
 }

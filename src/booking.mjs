@@ -15,6 +15,7 @@ export function validateBooking(input) {
     date: String(input?.date || "").trim(),
     time: String(input?.time || "").trim(),
     people: String(input?.people || "").trim(),
+    peopleExact: input?.peopleExact == null ? null : Math.floor(Number(input.peopleExact)),
     name: String(input?.name || "").trim().slice(0, 80),
     phone: String(input?.phone || "").trim().slice(0, 24),
     // Gmail/email tùy chọn: để trống được, điền thì phải đúng định dạng.
@@ -28,9 +29,13 @@ export function validateBooking(input) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date)) errors.push("date");
   if (!/^\d{2}:\d{2}$/.test(b.time)) errors.push("time");
   if (!/^([1-9]|10|10\+)$/.test(b.people)) errors.push("people");
+  // Nhóm hơn 10 bắt buộc số người chính xác 11–60 để quán ghép bàn.
+  if (b.people === "10+" && !(b.peopleExact >= 11 && b.peopleExact <= 60)) errors.push("peopleExact");
+  if (b.people !== "10+") b.peopleExact = null;
   if (b.name.length < 2) errors.push("name");
   if (!/^[+0-9][0-9 .()-]{7,}$/.test(b.phone)) errors.push("phone");
-  if (b.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(b.email)) errors.push("email");
+  // Ô này là Gmail: chỉ nhận @gmail.com, yahoo/khác bị chặn rõ ràng.
+  if (b.email && !/^[^\s@]+@gmail\.com$/.test(b.email)) errors.push("email");
   return { booking: b, errors };
 }
 
