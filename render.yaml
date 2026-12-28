@@ -41,3 +41,7 @@ services:
         sync: false
       - key: EMPLOYEE_DATA_FILE
         value: "/var/data/employee.json"
+      - key: BOOKING_DATA_FILE
+        value: "/var/data/booking.json"
+      - key: MESSENGER_DATA_FILE
+        value: "/var/data/messenger.json"

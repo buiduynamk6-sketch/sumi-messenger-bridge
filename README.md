@@ -61,7 +61,7 @@ Meta có thể yêu cầu xét duyệt quyền `pages_messaging` trước khi kh
 
 - `POST /booking` nhận JSON `{date,time,people,name,phone,course,note,idempotencyKey}` từ web `https://sumi-yakiniku-son-la.onrender.com` (đổi bằng biến `WEB_ORIGIN`), kiểm tra dữ liệu, chống spam 5 lượt/10 phút/IP, đưa vào hàng đợi.
 - `GET /booking/queue` và `POST /booking/ack` `{id}` dành cho app quán kéo về, bắt buộc header `x-sumi-ingest-key` đúng `SUMI_INGEST_KEY`.
-- Hàng đợi hiện trong bộ nhớ: Render khởi động lại là mất yêu cầu chưa kéo. Trước khi dùng thật phải thay kho bền và nối app SUMI MANAGEMENT kéo/ack + xác nhận Messenger. Web hiện vẫn gửi đặt bàn qua Messenger soạn sẵn, chưa gọi endpoint này.
+- Hàng đợi ghi file JSON nguyên tử + bản sao `.bak` (`BOOKING_DATA_FILE`, mặc định `data/booking.json` trong thư mục chạy): tiến trình khởi động lại trên cùng đĩa không mất yêu cầu chưa ack. Web `dat-ban.html` đã gọi endpoint này.
 
 ## Tích điểm web ↔ app (làm 28/12/2026, chưa deploy bản này)
 
@@ -185,3 +185,79 @@ ghi JSON nguyên tử. Giới hạn đĩa tạm Render free: khởi động lạ
 nhưng yêu cầu chưa kéo thì mất). Mở quán thật cần Persistent Disk hoặc
 Postgres. Chưa đồng bộ lần nào thì nhân viên chưa đăng nhập được; web báo
 rõ bằng tiếng Việt.
+
+
+## Đặt bàn chọn khu vực/bàn + thành viên tự đăng ký + Messenger tự động (28/12/2026)
+
+### Đặt bàn chọn khu vực/bàn mong muốn
+- Web `dat-ban.html` có ô chọn khu vực/bàn mong muốn (Không chọn, Gần bếp
+  than, Trong nhà yên tĩnh, Gần cửa sổ, Bàn 1–Bàn 10). Ghi rõ trên web:
+  chỉ là mong muốn, quán xác nhận mới giữ được.
+- `POST /booking` nhận thêm trường tùy chọn `tablePreference` (chuỗi tối
+  đa 60 ký tự); `GET /booking/queue` trả nguyên trường này cho exe.
+  Chống trùng `idempotencyKey` và giới hạn 5 lượt/10 phút/IP giữ nguyên.
+
+### Thành viên tự đăng ký, QR, voucher, giới thiệu bạn
+Quán chưa dùng mã xác minh qua tin nhắn: khách đăng ký bằng số điện thoại
++ PIN tự đặt, lần đầu tới quán nhân viên xác nhận tại quầy. Web nói rõ
+điều này, không hứa OTP/SMS.
+
+- `POST /loyalty/register` `{phone,name,pin,referralCode?}` (web, CORS,
+  giới hạn 5 lượt/10 phút/IP): tạo thành viên `pending`, cấp `memberCode`
+  (dạng `SUMI-XXXXXX`, web vẽ QR từ mã này) và `referralCode` riêng
+  (`SUMI-GT-XXXXXX`). Trùng số điện thoại đã có trả 409
+  `phone_already_registered`, không lộ PIN. Mã giới thiệu sai/chưa active
+  trả 422 `invalid_referral_code`.
+- `GET /loyalty/register-queue`, `POST /loyalty/register-ack`
+  `{id,approved,reason}` (khóa ingest): exe kéo đăng ký chờ xác nhận về,
+  quán xác nhận tại quầy rồi ack. Duyệt thì thành viên `active`; có mã
+  giới thiệu hợp lệ thì người giới thiệu +20 điểm và người mới +20 điểm,
+  ghi lịch sử, chống cộng trùng theo mã đăng ký (ack lại không cộng hai
+  lần). Từ chối thì thành viên `rejected`, không cộng điểm.
+- `POST /loyalty/lookup` trả thêm `status`, `memberCode`, `referralCode`,
+  `vouchers` (voucher đã duyệt kèm mã), `redeemRequests` (trạng thái yêu
+  cầu đổi), lịch sử kèm `voucherCode`. Thành viên `pending` tra điểm được
+  nhưng chưa xin đổi điểm được (`member_pending`).
+- Voucher dùng cơ chế đổi điểm hiện có: khách xin đổi, quán duyệt qua
+  `POST /loyalty/ack` thì cấp mã voucher `SUMI-VC-XXXXXX`, trả trong ack,
+  trong `vouchers`, `redeemRequests` và lịch sử điểm.
+
+### Dữ liệu bền phần làm được, không nâng gói
+Mọi kho JSON của cầu nối (loyalty, employee, menu, owner, booking,
+messenger) ghi nguyên tử (file tạm + đổi tên) kèm bản sao `.bak`; file
+chính hỏng/rỗng thì tự khôi phục từ `.bak`. Hàng đợi chưa ack (đặt bàn,
+đăng ký, đổi điểm, yêu cầu nhân viên, hộp thư Messenger) không mất khi
+tiến trình khởi động lại trên cùng một đĩa. `GET /manage/status` báo
+`stores.<kho>.{configured,hasData,lastSavedAt,recoveredFromBackup}` và
+số lượng từng hàng đợi.
+
+GIỚI HẠN THẬT: Render gói free đĩa là tạm và dịch vụ ngủ sau khoảng 15
+phút không truy cập. Triển khai lại hoặc Render cấp máy mới có thể mất cả
+file chính lẫn `.bak`; cơ chế trên chỉ chống hỏng file và khởi động lại
+tiến trình trên cùng đĩa, KHÔNG bền tuyệt đối. POS/exe là nguồn chính:
+thực đơn, nhân viên, báo cáo kết ca exe đẩy lại được; đặt bàn/đăng
+ký/tin Messenger chưa kịp kéo về exe trước khi mất đĩa thì mất. Mở quán
+thật cần Persistent Disk (đường dẫn `/var/data`, các biến `*_DATA_FILE`
+đã trỏ sẵn trong `render.yaml`) hoặc Postgres.
+
+### Messenger tự động (phần chuẩn bị được)
+- Webhook `GET /webhook/messenger`: đúng `META_VERIFY_TOKEN` mới trả
+  challenge; chưa đặt token thì từ chối hẳn. `POST` bắt buộc chữ ký
+  `x-hub-signature-256` đúng `META_APP_SECRET`, sai bị chặn 403.
+- Tin khách vào hộp thư bền (`MESSENGER_DATA_FILE`), chống trùng theo mã
+  tin của Meta kể cả sau khởi động lại trên cùng đĩa.
+- Tin đặt bàn đủ tên/số điện thoại/ngày/giờ/số người: tự tạo mục trong
+  hàng đợi đặt bàn (`source: "messenger"`, kèm `tablePreference` nếu khách
+  nhắn bàn/khu vực) cho exe kéo về như đặt bàn web. Thiếu thông tin: xếp
+  hàng `awaiting_info` kèm danh sách thiếu và câu hỏi thêm soạn sẵn. Tin
+  thường: `awaiting_staff` chờ nhân viên.
+- Câu trả lời chỉ gửi thật khi đủ `META_VERIFY_TOKEN` + `META_APP_SECRET`
+  + `PAGE_ACCESS_TOKEN` thật; khi đó `messengerConfigured: true` trong
+  `/health` và `/manage/status`. Chưa đủ thì `messengerConfigured: false`,
+  câu trả lời nằm ở `replyDraft` với `replyStatus: "queued_no_token"`,
+  không gửi gì ra ngoài, không bịa token.
+- `GET /messenger/queue`, `POST /messenger/ack` `{id}` (khóa ingest): exe
+  kéo tin chờ xử lý về, ack khi nhân viên đã xử lý.
+- Lưu ý: khi đã dùng hàng đợi đặt bàn cho exe thì không cần
+  `SUMI_APP_BASE_URL` nữa; cầu nối không gửi tin vào app cũ để một yêu cầu
+  không bị tạo hai nơi.
