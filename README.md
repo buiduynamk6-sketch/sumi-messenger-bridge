@@ -140,3 +140,9 @@ kết ca/đẩy được).
 Giới hạn: Render gói free đĩa là tạm, khởi động lại có thể mất báo cáo đã
 đẩy (app còn bản gốc, đẩy lại chống trùng). Mở quán thật cần Persistent
 Disk hoặc Postgres cho `OWNER_REPORT_DATA_FILE` (và các file dữ liệu khác).
+
+## Ba web thống nhất 28/12/2026
+- Web app SUMI MANAGEMENT: bản Space link chia sẻ mới nhất, tại quán ưu tiên POS LAN.
+- Web chủ quán: `/owner`, báo cáo kết ca, mã riêng `OWNER_ACCESS_CODE`.
+- Web QR gọi món: chỉ trong WiFi quán, POS cấp QR riêng từng phiên bàn; cầu nối không có `/order` công khai.
+- Cổng vào chung: `/manage`, trạng thái đồng bộ `/manage/status`. Web khách có `quan-ly.html`, `chu-quan.html`, `qr-goi-mon.html` trỏ đúng ba nơi trên, không giữ dữ liệu riêng.
