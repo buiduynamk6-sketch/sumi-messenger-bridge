@@ -27,12 +27,22 @@ function writeAtomic(file, text) {
 }
 
 // Ghi dữ liệu + bản sao .bak. Trả thời điểm ghi (ISO) để báo trạng thái.
+// Đĩa không ghi được (Render free không có Persistent Disk, đường dẫn
+// /var/data không tạo được) thì KHÔNG ném lỗi làm sập yêu cầu: dữ liệu
+// vẫn nằm trong bộ nhớ tiến trình, trả null để trạng thái hiện rõ
+// lastSavedAt chưa cập nhật. Tối 28/12/2026 lỗi này làm POST /booking
+// trả 500 dù đặt bàn đã vào hàng đợi.
 export function writeJsonWithBackup(file, data) {
   if (!file) return null;
-  const text = JSON.stringify(data);
-  writeAtomic(file, text);
-  writeAtomic(file + ".bak", text);
-  return new Date().toISOString();
+  try {
+    const text = JSON.stringify(data);
+    writeAtomic(file, text);
+    writeAtomic(file + ".bak", text);
+    return new Date().toISOString();
+  } catch (error) {
+    console.error(`[bridge] không ghi được kho dữ liệu: ${error.message}`);
+    return null;
+  }
 }
 
 function tryRead(file) {
