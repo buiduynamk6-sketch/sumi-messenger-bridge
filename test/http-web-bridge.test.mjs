@@ -209,4 +209,17 @@ test("HTTP: decision khôi phục đặt bàn app gửi kèm khi cầu nối m�
   assert.equal(json.emailStatus, "not_configured"); // khôi phục được, chỉ thiếu cấu hình mail trong test
   const queue = await (await fetch(base + "/booking/queue", { headers })).json();
   assert.equal(queue.items.length, 0); // bản khôi phục không kéo lại thành đặt bàn mới
+  // Quyết định trái chiều không ghi đè quyết định đã chốt.
+  const conflict = await fetch(base + "/booking/decision", {
+    method: "POST", headers,
+    body: JSON.stringify({ id: "bk-da-mat", decision: "accepted" }),
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "decision_conflict");
+  // Cùng quyết định bấm lại (mail chưa sent) vẫn thử gửi lại được.
+  const retry = await fetch(base + "/booking/decision", {
+    method: "POST", headers,
+    body: JSON.stringify({ id: "bk-da-mat", decision: "rejected" }),
+  });
+  assert.equal(retry.status, 200);
 });
