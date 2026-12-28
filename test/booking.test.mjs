@@ -22,3 +22,17 @@ test("hàng đợi chống trùng idempotency, kéo và ack", () => {
   assert.equal(q.pull().length, 0);
   assert.equal(q.ack("khong-co"), false);
 });
+
+test("tablePreference tùy chọn, cắt tối đa 60 ký tự, vào hàng đợi", () => {
+  const withPref = validateBooking({ ...good, tablePreference: "  Gần bếp than  " });
+  assert.deepEqual(withPref.errors, []);
+  assert.equal(withPref.booking.tablePreference, "Gần bếp than");
+  const long = validateBooking({ ...good, tablePreference: "Bàn ".repeat(30) });
+  assert.equal(long.booking.tablePreference.length, 60);
+  assert.equal(validateBooking(good).booking.tablePreference, "");
+  const q = new BookingQueue();
+  const { item } = q.add(validateBooking({ ...good, tablePreference: "Bàn 3", idempotencyKey: "k-ban3" }).booking);
+  assert.equal(q.pull()[0].id, item.id);
+  assert.equal(q.pull()[0].tablePreference, "Bàn 3");
+  assert.equal(q.pull()[0].source, "web");
+});

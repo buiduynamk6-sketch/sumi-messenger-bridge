@@ -173,6 +173,11 @@ test("HTTP /employee/* đúng hợp đồng: snapshot, login, me, requests, queu
     env: {
       ...process.env, PORT: String(port), SUMI_INGEST_KEY: "khoa-ingest-thu",
       EMPLOYEE_DATA_FILE: path.join(dir, "employee.json"),
+      BOOKING_DATA_FILE: path.join(dir, "booking.json"),
+      MESSENGER_DATA_FILE: path.join(dir, "messenger.json"),
+      LOYALTY_DATA_FILE: path.join(dir, "loyalty.json"),
+      MENU_DATA_FILE: path.join(dir, "menu.json"),
+      OWNER_REPORT_DATA_FILE: path.join(dir, "owner.json"),
       WEB_ORIGIN: "https://sumi-yakiniku-son-la.onrender.com",
     },
     stdio: "ignore",
