@@ -290,3 +290,32 @@ tối trả 422 `time_evening_only` kèm `evening{start,end}`.
 - Việc còn lại phía exe (không sửa exe trong đợt này): khi đồng bộ, exe
   tính lịch trống từ bàn/đặt bàn trong app rồi POST ảnh chụp như trên
   cùng khóa ingest đang dùng cho `/menu`, `/booking/queue`.
+
+## Gmail khách + mail đồng ý/từ chối đặt bàn (28/12/2026)
+
+- Web đặt bàn có ô **Gmail (không bắt buộc)**: để trống vẫn đặt được,
+  điền sai định dạng bị chặn cả ở web lẫn cầu nối (`422`, trường
+  `email`). `POST /booking` nhận `email`, hàng đợi
+  `GET /booking/queue` trả nguyên `email` cho exe/app.
+- Nhóm **trên 10 người** (`people:"10+"`) vẫn gửi yêu cầu được: khung
+  giờ còn bàn hiện "Nhóm đông · quán liên hệ", không báo hết bàn chỉ
+  vì vượt `maxPeople`; khung hết bàn thật vẫn khóa. Quán liên hệ xác
+  nhận số người chính xác và cách ghép bàn.
+- Web gửi đặt bàn tự thử lại tối đa 3 lần khi mạng chập chờn/cầu nối
+  đang thức (502–504) với cùng `idempotencyKey`, nên khách chỉ ấn một
+  lần, không tạo đặt bàn trùng.
+- App quán bấm **Đồng ý nhận bàn** hoặc **Từ chối (hết bàn)** thì gọi
+  `POST /booking/decision` `{id, decision:"accepted"|"rejected",
+  reason?, tableName?}` kèm khóa ingest. Cầu nối gửi email về Gmail
+  khách (đồng ý: ngày giờ/bàn/set; từ chối: lý do hết bàn + mời chọn
+  giờ khác), ghi `decision`/`emailStatus` vào hàng đợi, chống gửi hai
+  lần cho cùng quyết định đã gửi thành công.
+- **Cấu hình gửi mail thật (chưa cấu hình thì chưa gửi được):** tạo tài
+  khoản Resend, xác minh tên miền gửi, rồi đặt trên Render
+  `RESEND_API_KEY` (Nam tự dán, không gửi qua chat),
+  `BOOKING_EMAIL_FROM` dạng `SUMI YAKINIKU <datban@ten-mien>`, tùy chọn
+  `BOOKING_EMAIL_REPLY_TO`. Chưa đủ hai biến đầu, endpoint trả
+  `emailStatus:"not_configured"` và `/manage/status` báo
+  `bookingEmailConfigured:false` — app phải hiện rõ "chưa gửi mail",
+  không báo đã gửi. Khách không điền Gmail trả `emailStatus:"no_email"`.
+  Gửi thất bại trả 502 `emailStatus:"failed"` để app báo chưa gửi được.
