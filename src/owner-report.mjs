@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import { readJsonWithBackup, storageStatus, writeJsonWithBackup } from "./json-store.mjs";
 
 // Khu web riêng chủ quán: POS LAN kết ca mỗi ngày đóng gói báo cáo đẩy lên
 // cầu nối, ở nhà mở /owner đăng nhập bằng mã riêng mới xem được. Không link
@@ -75,20 +74,25 @@ export class OwnerReportStore {
     this.dataFile = dataFile;
     this.now = now;
     this.reports = new Map(); // reportId -> {...report, receivedAt}
-    if (dataFile && fs.existsSync(dataFile)) {
-      try {
-        for (const r of JSON.parse(fs.readFileSync(dataFile, "utf8")).reports || []) {
-          this.reports.set(r.reportId, r);
-        }
-      } catch { /* file hỏng: bắt đầu trống, app đẩy lại từ hộp thư đi */ }
+    this.lastSavedAt = null;
+    this.recoveredFromBackup = false;
+    const loaded = readJsonWithBackup(dataFile);
+    if (loaded) {
+      for (const r of loaded.data?.reports || []) this.reports.set(r.reportId, r);
+      this.lastSavedAt = loaded.lastSavedAt;
+      this.recoveredFromBackup = loaded.recoveredFromBackup;
     }
   }
   save() {
     if (!this.dataFile) return;
-    fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
-    const tmp = this.dataFile + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ reports: [...this.reports.values()] }));
-    fs.renameSync(tmp, this.dataFile);
+    this.lastSavedAt = writeJsonWithBackup(this.dataFile,
+      { reports: [...this.reports.values()] }) || this.lastSavedAt;
+  }
+  storageStatus() {
+    return storageStatus({
+      dataFile: this.dataFile, hasData: this.reports.size > 0,
+      lastSavedAt: this.lastSavedAt, recoveredFromBackup: this.recoveredFromBackup,
+    });
   }
   // App đẩy báo cáo kết ca; đẩy lại cùng reportId là trùng, không nhân đôi.
   // Cùng ngày kết ca lại (reportId mới) thì giữ cả hai, bản mới nhất là bản

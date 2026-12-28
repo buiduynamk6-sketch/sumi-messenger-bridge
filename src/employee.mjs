@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import { readJsonWithBackup, storageStatus, writeJsonWithBackup } from "./json-store.mjs";
 
 // Web nhân viên SUMI: exe POS LAN là nguồn chính (nhân viên, ca, chấm công,
 // lương). Exe đẩy ảnh chụp nhân viên lên cầu nối bằng khóa ingest; nhân viên
@@ -154,20 +153,27 @@ export class EmployeeStore {
     this.now = now;
     this.snapshot = null; // {syncedAt, soldOut, employees[] kèm passwordHash}
     this.webRequests = []; // {id,staffId,kind,workDate,scope,note,idempotencyKey,status,kiboId,createdAt,importedAt}
-    if (dataFile && fs.existsSync(dataFile)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(dataFile, "utf8"));
-        this.snapshot = raw.snapshot || null;
-        this.webRequests = Array.isArray(raw.webRequests) ? raw.webRequests : [];
-      } catch { /* file hỏng: bắt đầu trống, exe đồng bộ lại ảnh chụp */ }
+    this.lastSavedAt = null;
+    this.recoveredFromBackup = false;
+    const loaded = readJsonWithBackup(dataFile);
+    if (loaded) {
+      this.snapshot = loaded.data?.snapshot || null;
+      this.webRequests = Array.isArray(loaded.data?.webRequests) ? loaded.data.webRequests : [];
+      this.lastSavedAt = loaded.lastSavedAt;
+      this.recoveredFromBackup = loaded.recoveredFromBackup;
     }
   }
   save() {
     if (!this.dataFile) return;
-    fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
-    const tmp = this.dataFile + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ snapshot: this.snapshot, webRequests: this.webRequests }));
-    fs.renameSync(tmp, this.dataFile);
+    this.lastSavedAt = writeJsonWithBackup(this.dataFile,
+      { snapshot: this.snapshot, webRequests: this.webRequests }) || this.lastSavedAt;
+  }
+  storageStatus() {
+    return storageStatus({
+      dataFile: this.dataFile,
+      hasData: Boolean(this.snapshot?.employees?.length || this.webRequests.length),
+      lastSavedAt: this.lastSavedAt, recoveredFromBackup: this.recoveredFromBackup,
+    });
   }
   // Exe đẩy ảnh chụp mới thay ảnh cũ. Ảnh chụp rỗng nhân viên trong khi đang
   // có dữ liệu thì bỏ qua (exe lỗi/DB trống không được xóa sạch đăng nhập),

@@ -52,7 +52,10 @@ fetch("/manage/status").then(r=>r.json()).then(j=>{
   ["Tích điểm",j.loyaltyDraft?"Đang dự kiến":"Đã chốt "+Number(j.earnVndPerPoint).toLocaleString("vi-VN")+"đ = 1 điểm, 1 điểm = "+Number(j.redeemPointValueVnd).toLocaleString("vi-VN")+"đ"],
   ["Khu chủ quán",j.ownerConfigured?"Đã đặt mã riêng":"Chưa đặt mã riêng trên Render, khu chủ quán đang khóa"],
   ["Nhân viên",j.employeeSyncedAt?("Đã đồng bộ "+esc(j.employeeSyncedAt)):"Exe chưa đẩy dữ liệu nhân viên"],
-  ["QR gọi món","Chỉ mạng LAN quán, POS cấp QR riêng từng phiên bàn"]
+  ["QR gọi món","Chỉ mạng LAN quán, POS cấp QR riêng từng phiên bàn"],
+  ["Messenger tự động",j.messengerConfigured?"Đã cấu hình đủ, tin đặt bàn tự vào hàng đợi và quán trả lời tự động":"Chưa cấu hình đủ (thiếu verify token, app secret hoặc Page access token): tin vẫn vào hàng đợi, câu trả lời soạn sẵn chờ, chưa gửi tự động"],
+  ["Hàng đợi chờ exe","Đặt bàn "+(j.queues?.bookingPending??0)+" · Đổi điểm "+(j.queues?.loyaltyRedeemPending??0)+" · Đăng ký thành viên "+(j.queues?.loyaltyRegisterPending??0)+" · Yêu cầu nhân viên "+(j.queues?.employeeRequestPending??0)+" · Messenger chờ thông tin "+(j.messenger?.awaitingInfo??0)],
+  ["Kho dữ liệu cầu nối",Object.entries(j.stores||{}).map(([k,v])=>k+": "+(v.hasData?"có dữ liệu":"chưa có dữ liệu")+(v.lastSavedAt?", ghi cuối "+v.lastSavedAt:"")+(v.recoveredFromBackup?", vừa khôi phục từ bản sao":"")).join(" · ")||"Chưa rõ"]
  ];
  document.getElementById("status").innerHTML=rows.map(r=>"<li><b>"+esc(r[0])+":</b> "+esc(r[1])+"</li>").join("");
 }).catch(()=>{document.getElementById("status").innerHTML="<li>Chưa đọc được trạng thái cầu nối.</li>"});

@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readJsonWithBackup, storageStatus, writeJsonWithBackup } from "./json-store.mjs";
 
 // Ảnh chụp thực đơn POS LAN đẩy lên để web khách xem qua internet.
 // POS tại quán là nguồn chính của món/giá/hết món; cầu nối chỉ giữ bản sao
@@ -43,17 +42,24 @@ export class MenuStore {
     this.dataFile = dataFile;
     this.now = now;
     this.snapshot = null; // {categories, items, syncedAt, version}
-    if (dataFile && fs.existsSync(dataFile)) {
-      try { this.snapshot = JSON.parse(fs.readFileSync(dataFile, "utf8")); }
-      catch { this.snapshot = null; }
+    this.lastSavedAt = null;
+    this.recoveredFromBackup = false;
+    const loaded = readJsonWithBackup(dataFile);
+    if (loaded?.data?.items) {
+      this.snapshot = loaded.data;
+      this.lastSavedAt = loaded.lastSavedAt;
+      this.recoveredFromBackup = loaded.recoveredFromBackup;
     }
   }
   save() {
     if (!this.dataFile) return;
-    fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
-    const tmp = this.dataFile + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(this.snapshot));
-    fs.renameSync(tmp, this.dataFile);
+    this.lastSavedAt = writeJsonWithBackup(this.dataFile, this.snapshot) || this.lastSavedAt;
+  }
+  storageStatus() {
+    return storageStatus({
+      dataFile: this.dataFile, hasData: Boolean(this.snapshot?.items?.length),
+      lastSavedAt: this.lastSavedAt, recoveredFromBackup: this.recoveredFromBackup,
+    });
   }
   set(input) {
     const menu = sanitizeMenuSnapshot(input);

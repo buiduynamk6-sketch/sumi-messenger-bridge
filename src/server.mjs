@@ -1,10 +1,12 @@
 import http from "node:http";
-import { Bridge, MessengerClient, SumiAppClient, timingSafeEqualText, verifyMetaSignature } from "./bridge.mjs";
+import path from "node:path";
+import { Bridge, MessengerClient, MessengerInbox, SumiAppClient, timingSafeEqualText, verifyMetaSignature, verifyWebhookChallenge } from "./bridge.mjs";
 import { BookingQueue, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
 import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
 import { EmployeeStore, signEmployeeToken, verifyEmployeeToken } from "./employee.mjs";
+import { OwnerBackupStore } from "./owner-backup.mjs";
 import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
@@ -27,15 +29,29 @@ const config = {
   ownerDataFile: process.env.OWNER_REPORT_DATA_FILE || "",
   employeeDataFile: process.env.EMPLOYEE_DATA_FILE || "",
   ownerAccessCode: process.env.OWNER_ACCESS_CODE || "",
+  // Hàng đợi đặt bàn + hộp thư Messenger mặc định ghi file trong thư mục
+  // chạy để không mất khi tiến trình khởi động lại trên cùng đĩa; đặt
+  // BOOKING_DATA_FILE / MESSENGER_DATA_FILE trỏ Persistent Disk khi có.
+  bookingDataFile: process.env.BOOKING_DATA_FILE || path.join(process.cwd(), "data", "booking.json"),
+  messengerDataFile: process.env.MESSENGER_DATA_FILE || path.join(process.cwd(), "data", "messenger.json"),
+  ownerBackupDataFile: process.env.OWNER_BACKUP_DATA_FILE || path.join(process.cwd(), "data", "owner-backups.json"),
 };
 
+// Messenger chỉ coi là đã cấu hình khi đủ verify token + app secret +
+// Page access token thật. Thiếu token thì tin vẫn vào hàng đợi, câu trả
+// lời soạn sẵn chờ, không gửi gì ra ngoài.
+const messengerConfigured = Boolean(config.verifyToken && config.appSecret && config.pageAccessToken);
+
+const bookingQueue = new BookingQueue({ dataFile: config.bookingDataFile });
+const messengerInbox = new MessengerInbox({ dataFile: config.messengerDataFile });
 const bridge = new Bridge({
   pageId: config.pageId,
   appClient: new SumiAppClient({ baseUrl: config.sumiAppBaseUrl, ingestKey: config.sumiIngestKey }),
   messengerClient: new MessengerClient({ pageId: config.pageId, pageAccessToken: config.pageAccessToken, graphVersion: config.graphVersion }),
+  bookingQueue,
+  inbox: messengerInbox,
+  messengerConfigured,
 });
-
-const bookingQueue = new BookingQueue();
 const loyalty = new LoyaltyStore({
   dataFile: config.loyaltyDataFile,
   config: { earnVndPerPoint: config.loyaltyEarnVndPerPoint, redeemPointValueVnd: config.loyaltyRedeemPointValueVnd, draft: config.loyaltyDraft },
@@ -43,10 +59,13 @@ const loyalty = new LoyaltyStore({
 const menuStore = new MenuStore({ dataFile: config.menuDataFile });
 const ownerReports = new OwnerReportStore({ dataFile: config.ownerDataFile });
 const employees = new EmployeeStore({ dataFile: config.employeeDataFile });
+const ownerBackups = new OwnerBackupStore({ dataFile: config.ownerBackupDataFile });
+const messengerClient = new MessengerClient({ pageId: config.pageId, pageAccessToken: config.pageAccessToken, graphVersion: config.graphVersion });
 const ownerLoginHits = new Map(); // ip -> timestamps, chống dò mã chủ quán
 const employeeLoginHits = new Map(); // ip -> timestamps, chống dò mật khẩu nhân viên
 const loyaltyHits = new Map(); // ip -> timestamps, chống dò PIN
 const bookingHits = new Map(); // ip -> timestamps, chống spam biểu mẫu web
+const registerHits = new Map(); // ip -> timestamps, chống spam đăng ký thành viên
 
 function cors(res, req) {
   if (req.headers.origin === config.webOrigin) {
@@ -82,6 +101,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         service: "sumi-messenger-bridge",
         pageId: config.pageId,
+        messengerConfigured,
         configured: {
           verifyToken: Boolean(config.verifyToken),
           appSecret: Boolean(config.appSecret),
@@ -144,6 +164,20 @@ const server = http.createServer(async (req, res) => {
         if (!member) return json(res, 401, { error: "invalid_credentials" });
         return json(res, 200, { ok: true, token: signLookupToken(member.phone, config.sumiIngestKey), member: loyalty.publicView(member) });
       }
+      if (url.pathname === "/loyalty/register" && req.method === "POST") {
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+        const now = Date.now();
+        const hits = (registerHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+        if (hits.length >= 5) return json(res, 429, { error: "rate_limited" });
+        hits.push(now); registerHits.set(ip, hits);
+        const payload = await readJson(req);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        const result = loyalty.registerMember(payload);
+        if (result.error) {
+          return json(res, result.error === "phone_already_registered" ? 409 : 422, { error: result.error });
+        }
+        return json(res, 201, result);
+      }
       if (url.pathname === "/loyalty/redeem-request" && req.method === "POST") {
         const phone = verifyLookupToken(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), config.sumiIngestKey);
         if (!phone) return json(res, 401, { error: "invalid_token" });
@@ -167,10 +201,26 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/loyalty/queue" && req.method === "GET") {
         return json(res, 200, { ok: true, items: loyalty.pullRedeemQueue(20) });
       }
+      if (url.pathname === "/loyalty/register-queue" && req.method === "GET") {
+        return json(res, 200, { ok: true, items: loyalty.pullRegisterQueue(50) });
+      }
+      if (url.pathname === "/loyalty/register-ack" && req.method === "POST") {
+        const payload = await readJson(req);
+        if (!payload?.id) return json(res, 400, { error: "missing_id" });
+        const result = loyalty.ackRegister(String(payload.id), {
+          // Exe gửi activated/rejected, bản cũ gửi approved — nhận cả hai,
+          // từ chối rõ ràng thì không kích hoạt/cộng điểm giới thiệu.
+          approved: payload.rejected === true || payload.activated === false || payload.approved === false
+            ? false
+            : payload.approved === true || payload.activated === true || payload.ok === true,
+          reason: payload.reason || "",
+        });
+        return json(res, result.error ? 404 : 200, result);
+      }
       if (url.pathname === "/loyalty/ack" && req.method === "POST") {
         const payload = await readJson(req);
         if (!payload?.id) return json(res, 400, { error: "missing_id" });
-        const result = loyalty.ackRedeem(String(payload.id), { approved: Boolean(payload.approved), reason: payload.reason || "" });
+        const result = loyalty.ackRedeem(String(payload.id), { approved: Boolean(payload.approved), reason: payload.reason || "", voucherCode: payload.voucherCode || "" });
         return json(res, result.error ? 404 : 200, result);
       }
       return json(res, 404, { error: "not_found" });
@@ -260,6 +310,39 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { error: "not_found" });
     }
 
+    // ---- Hộp thư Messenger: exe kéo tin chờ xử lý về, ack khi đã xử lý ----
+    if (url.pathname === "/messenger/queue" || url.pathname === "/messenger/ack" || url.pathname === "/messenger/replies") {
+      if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+        return json(res, 403, { error: "forbidden" });
+      }
+      if (url.pathname === "/messenger/queue" && req.method === "GET") {
+        return json(res, 200, { ok: true, messengerConfigured, items: messengerInbox.queue(50) });
+      }
+      if (url.pathname === "/messenger/ack" && req.method === "POST") {
+        const payload = await readJson(req);
+        if (!payload?.id) return json(res, 400, { error: "missing_id" });
+        const result = messengerInbox.ack(String(payload.id));
+        return json(res, result.error ? 404 : 200, result);
+      }
+      if (url.pathname === "/messenger/replies" && req.method === "POST") {
+        const payload = await readJson(req, 65536);
+        const psid = String(payload?.psid || payload?.recipientId || payload?.senderId || "").trim();
+        const text = String(payload?.text || payload?.message || "").trim();
+        if (!psid || !text) return json(res, 422, { error: "missing_recipient_or_text" });
+        if (!messengerConfigured) {
+          // Chưa nối Meta thật: không gửi, báo rõ để exe giữ hàng đợi.
+          return json(res, 200, { ok: true, sent: false, status: "queued_no_token", messengerConfigured: false });
+        }
+        try {
+          await messengerClient.sendText(psid, text);
+          return json(res, 200, { ok: true, sent: true, status: "sent" });
+        } catch (e) {
+          return json(res, 502, { ok: false, sent: false, status: "send_failed", error: String(e.message || e).slice(0, 200) });
+        }
+      }
+      return json(res, 405, { error: "method_not_allowed" });
+    }
+
     // ---- Cổng quản lý thống nhất: app quản lý + chủ quán + QR LAN ----
     if (url.pathname === "/manage" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
@@ -280,6 +363,31 @@ const server = http.createServer(async (req, res) => {
         ownerConfigured: Boolean(config.ownerAccessCode),
         employeeSyncedAt: employees.snapshot?.syncedAt || null,
         qrOrdering: "lan_only",
+        messengerConfigured,
+        messenger: {
+          configured: messengerConfigured,
+          verifyTokenSet: Boolean(config.verifyToken),
+          appSecretSet: Boolean(config.appSecret),
+          pageAccessTokenSet: Boolean(config.pageAccessToken),
+          ...messengerInbox.counts(),
+        },
+        queues: {
+          bookingPending: bookingQueue.pull(1000).length,
+          loyaltyRedeemPending: loyalty.pullRedeemQueue(1000).length,
+          loyaltyRegisterPending: loyalty.pullRegisterQueue(1000).length,
+          employeeRequestPending: employees.queue(1000).length,
+        },
+        // Tình trạng từng kho dữ liệu: có dữ liệu chưa, lần ghi cuối.
+        // Đĩa Render free là tạm nên đây không phải cam kết bền tuyệt đối.
+        stores: {
+          loyalty: loyalty.storageStatus(),
+          employee: employees.storageStatus(),
+          menu: menuStore.storageStatus(),
+          owner: ownerReports.storageStatus(),
+          booking: bookingQueue.storageStatus(),
+          messenger: messengerInbox.storageStatus(),
+          ownerBackups: ownerBackups.storageStatus(),
+        },
       });
     }
 
@@ -314,10 +422,28 @@ const server = http.createServer(async (req, res) => {
         const result = ownerReports.add(payload);
         return json(res, result.error ? 422 : 200, result);
       }
+      if (url.pathname === "/owner/backups" && req.method === "POST") {
+        if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+          return json(res, 403, { error: "forbidden" });
+        }
+        const payload = await readJson(req, 12 * 1024 * 1024);
+        if (!payload) return json(res, 400, { error: "invalid_json_or_too_large" });
+        const result = ownerBackups.add(payload);
+        return json(res, result.error ? 422 : 200, result);
+      }
       const ownerOk = verifyOwnerToken(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), config.sumiIngestKey);
       if (!ownerOk) return json(res, 401, { error: "invalid_token" });
       if (url.pathname === "/owner/reports" && req.method === "GET") {
         return json(res, 200, { ok: true, reports: ownerReports.list() });
+      }
+      if (url.pathname === "/owner/backups" && req.method === "GET") {
+        return json(res, 200, { ok: true, backups: ownerBackups.list() });
+      }
+      const backupDetail = url.pathname.match(/^\/owner\/backups\/(.+)$/);
+      if (backupDetail && req.method === "GET") {
+        const backup = ownerBackups.get(decodeURIComponent(backupDetail[1]));
+        if (!backup) return json(res, 404, { error: "not_found" });
+        return json(res, 200, { ok: true, backup });
       }
       const detail = url.pathname.match(/^\/owner\/reports\/(.+)$/);
       if (detail && req.method === "GET") {
@@ -329,10 +455,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname !== "/webhook/messenger") return json(res, 404, { error: "not_found" });
     if (req.method === "GET") {
-      const ok = url.searchParams.get("hub.mode") === "subscribe" &&
-        timingSafeEqualText(url.searchParams.get("hub.verify_token") || "", config.verifyToken);
+      const { ok, challenge } = verifyWebhookChallenge({
+        mode: url.searchParams.get("hub.mode"),
+        token: url.searchParams.get("hub.verify_token"),
+        challenge: url.searchParams.get("hub.challenge"),
+      }, config.verifyToken);
       if (!ok) return json(res, 403, { error: "verify_token_mismatch" });
-      const challenge = url.searchParams.get("hub.challenge") || "";
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       return res.end(challenge);
     }
