@@ -174,3 +174,39 @@ test("HTTP: booking tablePreference, loyalty register/referral/voucher, webhook,
   assert.equal(status.json.queues.loyaltyRegisterPending, 0);
   assert.ok(status.json.queues.bookingPending >= 2);
 });
+
+test("HTTP: decision khôi phục đặt bàn app gửi kèm khi cầu nối mất dữ liệu", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sumi-http-decision-"));
+  const port = 19700 + Math.floor(Math.random() * 200);
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ["src/server.mjs"], {
+    cwd: path.join(import.meta.dirname, ".."),
+    env: {
+      ...process.env, PORT: String(port), SUMI_INGEST_KEY: "khoa-thu",
+      BOOKING_DATA_FILE: path.join(dir, "booking.json"),
+      BREVO_API_KEY: "", RESEND_API_KEY: "", BOOKING_EMAIL_FROM: "",
+    },
+    stdio: "ignore",
+  });
+  t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  for (let i = 0; i < 50; i++) {
+    try { if ((await fetch(base + "/health")).ok) break; } catch { /* chờ */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const headers = { "content-type": "application/json", "x-sumi-ingest-key": "khoa-thu" };
+  // Đúng dạng exe 3.12.0 gửi, id không tồn tại trên cầu nối (đã deploy lại).
+  const res = await fetch(base + "/booking/decision", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      id: "bk-da-mat", decision: "rejected", reason: "Hết bàn",
+      email: "khach@gmail.com", name: "Ngô Khánh Linh", phone: "+817094538368",
+      people: 10, reservedFor: "2026-12-29T12:00:00.000Z",
+    }),
+  });
+  const json = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(json.id, "bk-da-mat");
+  assert.equal(json.emailStatus, "not_configured"); // khôi phục được, chỉ thiếu cấu hình mail trong test
+  const queue = await (await fetch(base + "/booking/queue", { headers })).json();
+  assert.equal(queue.items.length, 0); // bản khôi phục không kéo lại thành đặt bàn mới
+});

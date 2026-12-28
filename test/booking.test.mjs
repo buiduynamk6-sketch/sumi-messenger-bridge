@@ -118,3 +118,53 @@ test("mail Brevo không cần tên miền: địa chỉ gửi Gmail đã xác mi
   assert.deepEqual(body.replyTo, { email: "buiduynamk6@gmail.com" });
   assert.match(body.textContent, /đã nhận bàn/);
 });
+
+import { normalizeDecisionBooking } from "../src/booking.mjs";
+
+test("khôi phục đặt bàn từ dữ liệu app khi cầu nối mất hàng đợi sau deploy", async () => {
+  // Dạng phẳng exe 3.12.0 gửi: reservedFor ISO UTC, people là số.
+  const flat = normalizeDecisionBooking({
+    id: "bk-lost", decision: "rejected",
+    email: "Khach@Gmail.com", name: "Ngô Khánh Linh", phone: "+817094538368",
+    people: 10, reservedFor: "2026-12-29T12:00:00.000Z",
+  });
+  assert.deepEqual(flat.errors, []);
+  assert.equal(flat.booking.date, "2026-12-29");
+  assert.equal(flat.booking.time, "19:00");
+  assert.equal(flat.booking.people, "10");
+  assert.equal(flat.booking.email, "khach@gmail.com");
+
+  const q = new BookingQueue(); // cầu nối vừa deploy: hàng đợi trống
+  const restored = q.restore("bk-lost", flat.booking);
+  assert.equal(restored.duplicate, false);
+  assert.equal(restored.item.id, "bk-lost");
+  assert.equal(restored.item.status, "acked");
+  assert.equal(q.pull().length, 0);
+  assert.equal(q.restore("bk-lost", flat.booking).duplicate, true);
+  assert.equal(q.items.length, 1);
+
+  // Mail từ chối gửi được từ bản khôi phục, ghi đúng giờ Việt Nam.
+  let body = null;
+  const sent = await sendBookingDecisionEmail({
+    booking: restored.item, decision: "rejected", extra: { reason: "Hết bàn" },
+    config: { brevoApiKey: "k", from: "SUMI YAKINIKU <buiduynamk6@gmail.com>" },
+    fetchImpl: async (u, opts) => { body = JSON.parse(opts.body); return { ok: true, status: 201, json: async () => ({ messageId: "m1" }) }; },
+  });
+  assert.equal(sent.emailStatus, "sent");
+  assert.match(body.subject, /29\/12\/2026 lúc 19:00/);
+  assert.match(body.textContent, /10 người/);
+
+  // Nhóm đông: số người chính xác từ app vào mail, không mất thành 10.
+  const big = normalizeDecisionBooking({
+    email: "khach@gmail.com", name: "Nhóm đông", phone: "0912345678",
+    people: 14, reservedFor: "2026-12-29T12:00:00.000Z",
+  });
+  assert.deepEqual(big.errors, []);
+  assert.equal(big.booking.people, "10+");
+  assert.equal(big.booking.peopleExact, 14);
+  assert.match(composeBookingDecisionEmail(big.booking, "accepted", {}).text, /14 người \(nhóm đông\)/);
+
+  // Dạng lồng nhau vẫn nhận; dữ liệu thiếu thì báo lỗi rõ, không khôi phục bừa.
+  assert.deepEqual(normalizeDecisionBooking({ booking: { ...good, email: "a@gmail.com" } }).errors, []);
+  assert.ok(normalizeDecisionBooking({ id: "x" }).errors.length > 0);
+});
