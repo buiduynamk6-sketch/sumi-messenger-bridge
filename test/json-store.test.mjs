@@ -35,6 +35,21 @@ test("ghi nguyên tử có .bak, file chính hỏng/rỗng thì khôi phục t�
   assert.equal(writeJsonWithBackup("", {}), null);
 });
 
+test("đĩa không ghi được thì trả null, không ném lỗi làm sập đặt bàn", () => {
+  const blocker = tmpFile("chan-duong-dan");
+  fs.writeFileSync(blocker, "file thường, không phải thư mục");
+  const file = path.join(blocker, "booking.json");
+  assert.equal(writeJsonWithBackup(file, { items: [] }), null);
+  const q = new BookingQueue({ dataFile: file });
+  const { item, duplicate } = q.add({
+    date: "2027-01-10", time: "19:00", people: "2", name: "Nam", phone: "0900000000",
+    email: "buiduynamk6@gmail.com", course: "", tablePreference: "", note: "", idempotencyKey: "k-dia-loi",
+  });
+  assert.equal(duplicate, false);
+  assert.equal(q.pull().length, 1);
+  assert.equal(q.ack(item.id), true);
+});
+
 test("storageStatus báo cấu hình / có dữ liệu / lần ghi cuối, không lộ đường dẫn", () => {
   const st = storageStatus({ dataFile: "/var/data/loyalty.json", hasData: true, lastSavedAt: "2026-12-28T00:00:00.000Z" });
   assert.deepEqual(st, { configured: true, hasData: true, lastSavedAt: "2026-12-28T00:00:00.000Z", recoveredFromBackup: false });
