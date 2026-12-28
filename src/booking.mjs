@@ -45,8 +45,11 @@ export function validateBooking(input) {
 // và dạng phẳng exe 3.12.0 đang gửi {email,name,phone,people:number,
 // reservedFor:ISO}. Giờ trong mail luôn là giờ Việt Nam của quán.
 export function normalizeDecisionBooking(payload) {
-  const src = payload?.booking && typeof payload.booking === "object" ? payload.booking : payload;
-  if (!src || typeof src !== "object") return { booking: null, errors: ["booking"] };
+  if (!payload || typeof payload !== "object") return { booking: null, errors: ["booking"] };
+  // Gộp dạng phẳng + lồng nhau: trường nào lồng nhau thiếu thì lấy phẳng.
+  const src = payload.booking && typeof payload.booking === "object"
+    ? { ...payload, ...payload.booking }
+    : payload;
   let { date, time } = src;
   if ((!date || !time) && src.reservedFor) {
     const when = new Date(src.reservedFor);
@@ -62,7 +65,7 @@ export function normalizeDecisionBooking(payload) {
   }
   const count = Math.floor(Number(src.peopleExact ?? src.guestCount ?? src.people));
   const people = src.people === "10+" || count > 10 ? "10+" : String(count || src.people || "");
-  return validateBooking({
+  const { booking, errors } = validateBooking({
     date, time, people,
     peopleExact: people === "10+" ? count : null,
     name: src.name ?? src.guestName,
@@ -72,6 +75,25 @@ export function normalizeDecisionBooking(payload) {
     tablePreference: src.tablePreference || "",
     note: src.note || "",
   });
+  if (!errors.length) return { booking, errors };
+  // Khôi phục để gửi mail quyết định: chỉ ngày/giờ là bắt buộc đúng.
+  // Số điện thoại/tên/số người trong app có thể lệch chuẩn biểu mẫu web
+  // (ví dụ số Nhật, tên ngắn) — không được vì thế mà trả 404 làm mất
+  // mail. Email sai chuẩn Gmail thì bỏ email (app nhận no_email rõ
+  // ràng) thay vì chặn cả quyết định.
+  if (errors.includes("date") || errors.includes("time")) return { booking: null, errors };
+  const safeCount = Math.min(60, Math.max(1, Number.isFinite(count) && count > 0 ? count : 2));
+  return {
+    errors: [],
+    booking: {
+      ...booking,
+      people: safeCount > 10 ? "10+" : String(safeCount),
+      peopleExact: safeCount > 10 ? safeCount : null,
+      name: booking.name.length >= 2 ? booking.name : "Khách",
+      phone: booking.phone || "00000000",
+      email: /^[^\s@]+@gmail\.com$/.test(booking.email) ? booking.email : "",
+    },
+  };
 }
 
 export class BookingQueue {

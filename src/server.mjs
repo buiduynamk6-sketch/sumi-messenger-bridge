@@ -12,6 +12,9 @@ import { OwnerBackupStore } from "./owner-backup.mjs";
 import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
+// Dấu bản để kiểm chứng Render đã chạy đúng bản mới (xem /health).
+const BRIDGE_BUILD = "2026-12-29-booking-restore-2";
+
 const config = {
   port: Number(process.env.PORT || 8080),
   pageId: process.env.FACEBOOK_PAGE_ID || "1485452681324442",
@@ -113,6 +116,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         ok: true,
         service: "sumi-messenger-bridge",
+        build: BRIDGE_BUILD,
         pageId: config.pageId,
         messengerConfigured,
         configured: {
@@ -204,18 +208,21 @@ const server = http.createServer(async (req, res) => {
         return json(res, 422, { error: "invalid_decision" });
       }
       let item = bookingQueue.findById(String(payload.id));
+      let restoreErrors = [];
       if (!item) {
         // Cầu nối deploy/khởi động lại (đĩa tạm Render) có thể mất hàng
         // đợi; app gửi kèm dữ liệu đặt bàn (lồng nhau hoặc phẳng như exe
         // 3.12.0) thì khôi phục đúng id gốc để vẫn gửi mail, không 404.
         const { booking, errors } = normalizeDecisionBooking(payload);
+        restoreErrors = errors;
         if (!errors.length) item = bookingQueue.restore(String(payload.id), booking).item;
-      } else if (!item.email && payload.email) {
+      } else if (!item.email && (payload.email || payload.booking?.email)) {
         // Bản ghi còn nhưng thiếu Gmail (dữ liệu cũ): lấy Gmail app gửi kèm.
         const { booking, errors } = normalizeDecisionBooking(payload);
         if (!errors.length && booking.email) { item.email = booking.email; bookingQueue.save(); }
       }
-      if (!item) return json(res, 404, { error: "booking_not_found" });
+      console.log(`[bridge] booking decision id=${String(payload.id).slice(0, 40)} decision=${decision} found=${Boolean(item)} restored=${Boolean(item?.restoredFromApp)} errors=${restoreErrors.join(",") || "-"}`);
+      if (!item) return json(res, 404, { error: "booking_not_found", build: BRIDGE_BUILD, errors: restoreErrors });
       const extra = {
         reason: String(payload.reason || "").slice(0, 200),
         tableName: String(payload.tableName || "").slice(0, 60),
@@ -445,6 +452,7 @@ const server = http.createServer(async (req, res) => {
       const snap = menuStore.get();
       return json(res, 200, {
         ok: true,
+        build: BRIDGE_BUILD,
         links: MANAGE_LINKS,
         menuSynced: Boolean(snap),
         availabilitySynced: Boolean(availability.snapshot),
