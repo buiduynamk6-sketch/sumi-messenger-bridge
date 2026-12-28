@@ -58,7 +58,7 @@ test("email/Gmail tùy chọn: trống được, đúng vào hàng đợi, sai b
   assert.equal(large.booking.peopleExact, 14);
 });
 
-import { bookingEmailConfigured, composeBookingDecisionEmail, sendBookingDecisionEmail } from "../src/booking-email.mjs";
+import { bookingEmailConfigured, composeBookingDecisionEmail, parseFromAddress, sendBookingDecisionEmail } from "../src/booking-email.mjs";
 
 test("mail quyết định đặt bàn: chưa cấu hình/không Gmail thì không bịa đã gửi", async () => {
   const booking = { ...good, people: "10+", email: "khach@gmail.com" };
@@ -96,4 +96,25 @@ test("ghi quyết định nhận/từ chối + trạng thái mail vào hàng đ�
   assert.equal(updated.emailStatus, "not_configured");
   assert.equal(q.findById(item.id).email, "khach@gmail.com");
   assert.equal(q.recordDecision("khong-co", { decision: "accepted" }), null);
+});
+
+test("mail Brevo không cần tên miền: địa chỉ gửi Gmail đã xác minh", async () => {
+  const booking = { ...good, email: "khach@gmail.com" };
+  assert.deepEqual(parseFromAddress("SUMI YAKINIKU <buiduynamk6@gmail.com>"), { name: "SUMI YAKINIKU", email: "buiduynamk6@gmail.com" });
+  assert.equal(bookingEmailConfigured({ brevoApiKey: "k", from: "buiduynamk6@gmail.com" }), true);
+  let url = "", headers = null, body = null;
+  const sent = await sendBookingDecisionEmail({
+    booking, decision: "accepted",
+    config: { brevoApiKey: "k", resendApiKey: "r", from: "SUMI YAKINIKU <buiduynamk6@gmail.com>" },
+    fetchImpl: async (u, opts) => { url = u; headers = opts.headers; body = JSON.parse(opts.body); return { ok: true, status: 201, json: async () => ({ messageId: "brevo-1" }) }; },
+  });
+  assert.equal(sent.emailStatus, "sent");
+  assert.equal(sent.provider, "brevo");
+  assert.equal(sent.emailId, "brevo-1");
+  assert.equal(url, "https://api.brevo.com/v3/smtp/email");
+  assert.equal(headers["api-key"], "k");
+  assert.deepEqual(body.sender, { name: "SUMI YAKINIKU", email: "buiduynamk6@gmail.com" });
+  assert.deepEqual(body.to, [{ email: "khach@gmail.com" }]);
+  assert.deepEqual(body.replyTo, { email: "buiduynamk6@gmail.com" });
+  assert.match(body.textContent, /đã nhận bàn/);
 });
