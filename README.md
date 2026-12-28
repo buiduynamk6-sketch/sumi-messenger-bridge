@@ -146,3 +146,42 @@ Disk hoặc Postgres cho `OWNER_REPORT_DATA_FILE` (và các file dữ liệu kh�
 - Web chủ quán: `/owner`, báo cáo kết ca, mã riêng `OWNER_ACCESS_CODE`.
 - Web QR gọi món: chỉ trong WiFi quán, POS cấp QR riêng từng phiên bàn; cầu nối không có `/order` công khai.
 - Cổng vào chung: `/manage`, trạng thái đồng bộ `/manage/status`. Web khách có `quan-ly.html`, `chu-quan.html`, `qr-goi-mon.html` trỏ đúng ba nơi trên, không giữ dữ liệu riêng.
+
+## Web nhân viên (làm 28/12/2026)
+
+Exe POS LAN là nguồn chính của nhân viên/ca/chấm công/lương. Exe đẩy ảnh
+chụp lên cầu nối, nhân viên mở web `nhan-vien.html` đăng nhập bằng đúng tài
+khoản app SUMI để xem ca, giờ công, lương của chính mình và gửi yêu cầu.
+Nhân viên không xem doanh thu, giá vốn hay lương người khác.
+
+- `POST /employee/snapshot` (khóa ingest, tối đa ~2MB): exe đẩy
+  `{syncedAt, soldOut:[tên món], employees:[{staffId, username, displayName,
+  position, employmentType, hourlyRate, passwordHash, schedules, attendance,
+  payroll, advances, requests}]}`. `passwordHash` dạng app
+  `pbkdf2$iterations$saltBase64$hashBase64` (PBKDF2-HMAC-SHA256), chỉ lưu
+  phía máy chủ để kiểm tra đăng nhập, không bao giờ trả ra API. Ảnh chụp
+  mới thay ảnh cũ; ảnh chụp rỗng nhân viên bị bỏ qua để exe lỗi không xóa
+  sạch đăng nhập.
+- `POST /employee/login` `{username,password}` (web, CORS): đúng trả token
+  phiên 12 giờ (HMAC bằng `SUMI_INGEST_KEY`) + `{staffId,displayName,
+  position}`; sai trả 401 `invalid_credentials` chung cho mọi trường hợp,
+  giới hạn 10 lượt/10 phút/IP. Chưa đặt `SUMI_INGEST_KEY` trả 503.
+- `GET /employee/me` (Bearer token): `{syncedAt, soldOut, employee}` chỉ của
+  chính nhân viên đó, không `passwordHash`. `employee.requests` gộp yêu cầu
+  trong ảnh chụp exe + yêu cầu web chưa được exe nhập, chống trùng theo
+  `externalId`/`id`/`kiboId`.
+- `POST /employee/requests` (Bearer token): `{kind: off|available|swap|
+  report_stock, workDate, scope: full|lunch|evening, note (≤500 ký tự),
+  idempotencyKey}`. Mới trả 201 `pending`; gửi lại cùng `idempotencyKey`
+  của cùng nhân viên trả 200 cùng `id`.
+- `GET /employee/queue` (khóa ingest): yêu cầu web đang chờ exe nhập.
+- `POST /employee/ack` (khóa ingest) `{id, kiboId}`: exe đã nhập yêu cầu
+  vào app; yêu cầu rời hàng đợi, vẫn hiện trong `me.requests` với trạng
+  thái `imported` tới khi ảnh chụp mang bản đã duyệt về.
+
+Lưu bền: `EMPLOYEE_DATA_FILE` (render.yaml đặt `/var/data/employee.json`)
+ghi JSON nguyên tử. Giới hạn đĩa tạm Render free: khởi động lại có thể mất
+ảnh chụp + yêu cầu web chưa ack (exe đồng bộ lại ảnh chụp ở lần đẩy sau,
+nhưng yêu cầu chưa kéo thì mất). Mở quán thật cần Persistent Disk hoặc
+Postgres. Chưa đồng bộ lần nào thì nhân viên chưa đăng nhập được; web báo
+rõ bằng tiếng Việt.

@@ -39,3 +39,5 @@ services:
         value: "/var/data/owner-reports.json"
       - key: OWNER_ACCESS_CODE
         sync: false
+      - key: EMPLOYEE_DATA_FILE
+        value: "/var/data/employee.json"
