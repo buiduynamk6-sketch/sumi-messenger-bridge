@@ -1,5 +1,7 @@
 import http from "node:http";
 import { Bridge, MessengerClient, SumiAppClient, timingSafeEqualText, verifyMetaSignature } from "./bridge.mjs";
+import { BookingQueue, validateBooking } from "./booking.mjs";
+import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 
 const config = {
   port: Number(process.env.PORT || 8080),
@@ -11,6 +13,11 @@ const config = {
   sumiAppBaseUrl: process.env.SUMI_APP_BASE_URL || "",
   sumiIngestKey: process.env.SUMI_INGEST_KEY || "",
   pollMs: Math.max(3000, Number(process.env.OUTBOX_POLL_MS || 10000)),
+  webOrigin: process.env.WEB_ORIGIN || "https://sumi-yakiniku-son-la.onrender.com",
+  loyaltyDataFile: process.env.LOYALTY_DATA_FILE || "",
+  loyaltyEarnVndPerPoint: Number(process.env.LOYALTY_EARN_VND_PER_POINT || 10000),
+  loyaltyRedeemPointValueVnd: Number(process.env.LOYALTY_REDEEM_POINT_VALUE_VND || 500),
+  loyaltyDraft: process.env.LOYALTY_DRAFT !== "false",
 };
 
 const bridge = new Bridge({
@@ -18,6 +25,34 @@ const bridge = new Bridge({
   appClient: new SumiAppClient({ baseUrl: config.sumiAppBaseUrl, ingestKey: config.sumiIngestKey }),
   messengerClient: new MessengerClient({ pageId: config.pageId, pageAccessToken: config.pageAccessToken, graphVersion: config.graphVersion }),
 });
+
+const bookingQueue = new BookingQueue();
+const loyalty = new LoyaltyStore({
+  dataFile: config.loyaltyDataFile,
+  config: { earnVndPerPoint: config.loyaltyEarnVndPerPoint, redeemPointValueVnd: config.loyaltyRedeemPointValueVnd, draft: config.loyaltyDraft },
+});
+const loyaltyHits = new Map(); // ip -> timestamps, chống dò PIN
+const bookingHits = new Map(); // ip -> timestamps, chống spam biểu mẫu web
+
+function cors(res, req) {
+  if (req.headers.origin === config.webOrigin) {
+    res.setHeader("access-control-allow-origin", config.webOrigin);
+    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    res.setHeader("access-control-allow-headers", "content-type, authorization");
+    res.setHeader("vary", "origin");
+  }
+}
+
+async function readJson(req, limit = 16384) {
+  const chunks = []; let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { return null; }
+}
 
 function json(res, status, body) {
   const data = Buffer.from(JSON.stringify(body));
@@ -41,6 +76,90 @@ const server = http.createServer(async (req, res) => {
           sumiIngestKey: Boolean(config.sumiIngestKey),
         },
       });
+    }
+
+    // Đặt bàn từ web SUMI -> hàng đợi; app quán kéo về bằng khóa ingest.
+    if (url.pathname === "/booking") {
+      cors(res, req);
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      if (req.method !== "POST") return json(res, 405, { error: "method_not_allowed" });
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+      const now = Date.now();
+      const hits = (bookingHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+      if (hits.length >= 5) return json(res, 429, { error: "rate_limited" });
+      hits.push(now); bookingHits.set(ip, hits);
+      const payload = await readJson(req);
+      if (!payload) return json(res, 400, { error: "invalid_json" });
+      const { booking, errors } = validateBooking(payload);
+      if (errors.length) return json(res, 422, { error: "invalid_booking", fields: errors });
+      const result = bookingQueue.add(booking);
+      if (result.full) return json(res, 503, { error: "queue_full" });
+      return json(res, result.duplicate ? 200 : 201, { ok: true, id: result.item.id, duplicate: result.duplicate });
+    }
+    if (url.pathname === "/booking/queue" || url.pathname === "/booking/ack") {
+      if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+        return json(res, 403, { error: "forbidden" });
+      }
+      if (url.pathname === "/booking/queue" && req.method === "GET") {
+        return json(res, 200, { ok: true, items: bookingQueue.pull(20) });
+      }
+      if (url.pathname === "/booking/ack" && req.method === "POST") {
+        const payload = await readJson(req);
+        if (!payload?.id) return json(res, 400, { error: "missing_id" });
+        return json(res, 200, { ok: bookingQueue.ack(String(payload.id)) });
+      }
+      return json(res, 405, { error: "method_not_allowed" });
+    }
+
+    // ---- Tích điểm: app là nguồn chính, cầu nối giữ bản sao + hàng đợi đổi điểm ----
+    if (url.pathname.startsWith("/loyalty/")) {
+      cors(res, req);
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      const ingestOk = config.sumiIngestKey && timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey);
+      if (url.pathname === "/loyalty/config" && req.method === "GET") {
+        return json(res, 200, { ok: true, config: loyalty.publicView({ phone: "", name: "", balance: 0, lifetime: 0 }).config, rewards: loyalty.config.rewards, tiers: loyalty.config.tiers });
+      }
+      if (url.pathname === "/loyalty/lookup" && req.method === "POST") {
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+        const now = Date.now();
+        const hits = (loyaltyHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+        if (hits.length >= 10) return json(res, 429, { error: "rate_limited" });
+        hits.push(now); loyaltyHits.set(ip, hits);
+        const payload = await readJson(req);
+        const member = payload && loyalty.verifyPin(payload.phone, payload.pin);
+        if (!member) return json(res, 401, { error: "invalid_credentials" });
+        return json(res, 200, { ok: true, token: signLookupToken(member.phone, config.sumiIngestKey), member: loyalty.publicView(member) });
+      }
+      if (url.pathname === "/loyalty/redeem-request" && req.method === "POST") {
+        const phone = verifyLookupToken(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), config.sumiIngestKey);
+        if (!phone) return json(res, 401, { error: "invalid_token" });
+        const payload = await readJson(req);
+        const result = loyalty.requestRedeem(phone, String(payload?.rewardId || ""));
+        if (result.error) return json(res, 422, { error: result.error });
+        return json(res, 201, result);
+      }
+      // Các đường dưới đây chỉ app quán gọi, bắt buộc khóa ingest.
+      if (!ingestOk) return json(res, 403, { error: "forbidden" });
+      if (url.pathname === "/loyalty/members" && req.method === "POST") {
+        const payload = await readJson(req);
+        const result = payload ? loyalty.upsertMember(payload) : { error: "invalid_json" };
+        return json(res, result.error ? 422 : 200, result);
+      }
+      if (url.pathname === "/loyalty/events" && req.method === "POST") {
+        const payload = await readJson(req);
+        const result = payload ? loyalty.applyEvent(payload) : { error: "invalid_json" };
+        return json(res, result.error ? 422 : 200, result);
+      }
+      if (url.pathname === "/loyalty/queue" && req.method === "GET") {
+        return json(res, 200, { ok: true, items: loyalty.pullRedeemQueue(20) });
+      }
+      if (url.pathname === "/loyalty/ack" && req.method === "POST") {
+        const payload = await readJson(req);
+        if (!payload?.id) return json(res, 400, { error: "missing_id" });
+        const result = loyalty.ackRedeem(String(payload.id), { approved: Boolean(payload.approved), reason: payload.reason || "" });
+        return json(res, result.error ? 404 : 200, result);
+      }
+      return json(res, 404, { error: "not_found" });
     }
     if (url.pathname !== "/webhook/messenger") return json(res, 404, { error: "not_found" });
     if (req.method === "GET") {
