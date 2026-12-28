@@ -49,9 +49,11 @@ services:
         value: "/var/data/availability.json"
       - key: OWNER_BACKUP_DATA_FILE
         value: "/var/data/owner-backups.json"
-      # Mail xác nhận/từ chối đặt bàn (Resend). Nam tự dán khóa và địa
-      # chỉ gửi đã xác minh tên miền trên Render; chưa đặt thì cầu nối
-      # không gửi mail và báo emailStatus:not_configured cho app.
+      # Mail xác nhận/từ chối đặt bàn. Brevo xác minh một địa chỉ gửi
+      # là gửi cho khách được, không cần tên miền riêng. Chưa đặt khóa
+      # thì cầu nối không gửi mail, báo emailStatus:not_configured.
+      - key: BREVO_API_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: BOOKING_EMAIL_FROM

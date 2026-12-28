@@ -310,11 +310,17 @@ tối trả 422 `time_evening_only` kèm `evening{start,end}`.
   khách (đồng ý: ngày giờ/bàn/set; từ chối: lý do hết bàn + mời chọn
   giờ khác), ghi `decision`/`emailStatus` vào hàng đợi, chống gửi hai
   lần cho cùng quyết định đã gửi thành công.
-- **Cấu hình gửi mail thật (chưa cấu hình thì chưa gửi được):** tạo tài
-  khoản Resend, xác minh tên miền gửi, rồi đặt trên Render
-  `RESEND_API_KEY` (Nam tự dán, không gửi qua chat),
-  `BOOKING_EMAIL_FROM` dạng `SUMI YAKINIKU <datban@ten-mien>`, tùy chọn
-  `BOOKING_EMAIL_REPLY_TO`. Chưa đủ hai biến đầu, endpoint trả
+- **Cấu hình gửi mail thật, không cần tên miền riêng:** dùng Brevo
+  (miễn phí 300 mail/ngày). Tạo tài khoản Brevo bằng Gmail của quán,
+  vào Senders, Domains & Dedicated IPs → Senders → Add a sender
+  `SUMI YAKINIKU <buiduynamk6@gmail.com>`, bấm link xác minh Brevo gửi
+  về Gmail đó. Tạo API key ở SMTP & API → API keys, dán trực tiếp vào
+  Render `BREVO_API_KEY` (không qua chat), đặt
+  `BOOKING_EMAIL_FROM=SUMI YAKINIKU <buiduynamk6@gmail.com>`, tùy chọn
+  `BOOKING_EMAIL_REPLY_TO=buiduynamk6@gmail.com`. Brevo có thể hiện
+  địa chỉ gửi dạng @brevosend.com vì Gmail là thư miễn phí, khách trả
+  lời vẫn về Gmail quán. Không có khóa Brevo mới dùng `RESEND_API_KEY`
+  (Resend bắt xác minh tên miền). Chưa đủ khóa + địa chỉ gửi, endpoint trả
   `emailStatus:"not_configured"` và `/manage/status` báo
   `bookingEmailConfigured:false` — app phải hiện rõ "chưa gửi mail",
   không báo đã gửi. Khách không điền Gmail trả `emailStatus:"no_email"`.
