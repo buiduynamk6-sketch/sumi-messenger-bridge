@@ -1,10 +1,18 @@
 // Cổng web quản lý SUMI tại /manage trên cầu nối.
 // Không giữ dữ liệu riêng: POS LAN là nguồn chính, app SUMI MANAGEMENT là
 // nơi vận hành, /owner là báo cáo kết ca, QR gọi món chỉ chạy trong WiFi quán.
+const WEB = "https://sumi-yakiniku-son-la.onrender.com";
 export const MANAGE_LINKS = {
-  managementApp: "/manage",
+  portal: WEB,
+  booking: WEB + "/dat-ban.html",
+  loyalty: WEB + "/#thanh-vien",
+  employee: WEB + "/nhan-vien.html",
+  management: WEB + "/quan-ly.html",
+  ownerPage: WEB + "/chu-quan.html",
   ownerReports: "/owner",
-  customerWeb: "https://sumi-yakiniku-son-la.onrender.com",
+  qrGuide: WEB + "/qr-goi-mon.html",
+  managementApp: "/manage",
+  customerWeb: WEB,
 };
 
 export const MANAGE_PAGE_HTML = `<!doctype html>
@@ -24,17 +32,15 @@ a.btn{display:inline-block;margin-top:10px;background:var(--gold);color:#171106;
 .status li{margin:8px 0;color:var(--muted)}b{color:var(--text)}
 </style></head><body><main>
 <div class="mark">炭</div><h1>SUMI — Cổng quản lý</h1>
-<p>POS trong mạng LAN quán là nguồn chính. Ba web dưới đây dùng chung một hệ đồng bộ, không nhập dữ liệu hai nơi.</p>
+<p>POS trong mạng LAN quán là nguồn chính. Tất cả web dưới đây dùng chung một hệ đồng bộ, không nhập dữ liệu hai nơi.</p>
 <section class="grid">
-<article class="card"><h2>1. Web app SUMI MANAGEMENT</h2>
-<p>Vận hành bàn, POS, bếp, thực đơn, kho, nhân viên, khách và đặt bàn. Tại quán ưu tiên mở bản POS trên máy chủ LAN; exe POS tại quán đồng bộ qua cầu nối này.</p>
-<a class="btn" href="${MANAGE_LINKS.managementApp}">Xem trạng thái đồng bộ</a></article>
-<article class="card"><h2>2. Web chủ quán xem kết ca</h2>
-<p>Ở nhà xem báo cáo từng ngày POS đẩy lên sau kết ca. Phải nhập mã riêng chủ quán mới xem được.</p>
-<a class="btn" href="/owner">Mở khu chủ quán</a></article>
-<article class="card"><h2>3. Web QR gọi món trong quán</h2>
-<p>Khách nối WiFi quán rồi quét QR riêng của bàn do POS cấp. Ngoài mạng quán không gọi món được; không có link gọi món công khai.</p>
-<a class="btn" href="${MANAGE_LINKS.customerWeb}">Xem web khách</a></article>
+<article class="card"><h2>Web quán — cổng chính</h2><p>Một link duy nhất cho khách, nhân viên và chủ quán.</p><a class="btn" href="${MANAGE_LINKS.portal}">Mở cổng SUMI</a></article>
+<article class="card"><h2>Đặt bàn</h2><p>Khách gửi yêu cầu, exe tại quán kéo về chờ xác nhận.</p><a class="btn" href="${MANAGE_LINKS.booking}">Mở đặt bàn</a></article>
+<article class="card"><h2>Tích điểm</h2><p>Khách tra điểm và đổi ưu đãi bằng số điện thoại với mã PIN.</p><a class="btn" href="${MANAGE_LINKS.loyalty}">Mở tích điểm</a></article>
+<article class="card"><h2>Nhân viên</h2><p>Ca làm, lương, chấm công, xin nghỉ và đổi ca đồng bộ với exe.</p><a class="btn" href="${MANAGE_LINKS.employee}">Mở web nhân viên</a></article>
+<article class="card"><h2>Quản lý</h2><p>Trạng thái đồng bộ toàn hệ SUMI.</p><a class="btn" href="${MANAGE_LINKS.management}">Mở quản lý</a></article>
+<article class="card"><h2>Chủ quán xem kết ca</h2><p>Báo cáo từng ngày POS đẩy lên, nhập mã riêng chủ quán mới xem được.</p><a class="btn" href="/owner">Mở khu chủ quán</a></article>
+<article class="card"><h2>QR gọi món trong quán</h2><p>Khách nối WiFi quán rồi quét QR riêng của bàn do POS cấp. Ngoài mạng quán không gọi món được; không có link gọi món công khai.</p><a class="btn" href="${MANAGE_LINKS.qrGuide}">Xem hướng dẫn QR</a></article>
 </section>
 <section class="status"><h2>Trạng thái đồng bộ</h2><ul id="status"><li>Đang kiểm tra cầu nối…</li></ul></section>
 </main><script>
@@ -45,6 +51,7 @@ fetch("/manage/status").then(r=>r.json()).then(j=>{
   ["Thực đơn web",j.menuSynced?("Đã đồng bộ "+esc(j.menuSyncedAt||"")):"Chưa có bản đồng bộ từ POS, web khách dùng thực đơn dự phòng"],
   ["Tích điểm",j.loyaltyDraft?"Đang dự kiến":"Đã chốt "+Number(j.earnVndPerPoint).toLocaleString("vi-VN")+"đ = 1 điểm, 1 điểm = "+Number(j.redeemPointValueVnd).toLocaleString("vi-VN")+"đ"],
   ["Khu chủ quán",j.ownerConfigured?"Đã đặt mã riêng":"Chưa đặt mã riêng trên Render, khu chủ quán đang khóa"],
+  ["Nhân viên",j.employeeSyncedAt?("Đã đồng bộ "+esc(j.employeeSyncedAt)):"Exe chưa đẩy dữ liệu nhân viên"],
   ["QR gọi món","Chỉ mạng LAN quán, POS cấp QR riêng từng phiên bàn"]
  ];
  document.getElementById("status").innerHTML=rows.map(r=>"<li><b>"+esc(r[0])+":</b> "+esc(r[1])+"</li>").join("");
