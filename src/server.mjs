@@ -4,6 +4,7 @@ import { Bridge, MessengerClient, MessengerInbox, SumiAppClient, timingSafeEqual
 import { BookingQueue, validateBooking } from "./booking.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
+import { AvailabilityStore } from "./availability.mjs";
 import { OwnerReportStore, signOwnerToken, verifyOwnerToken, ownerCodeMatches } from "./owner-report.mjs";
 import { EmployeeStore, signEmployeeToken, verifyEmployeeToken } from "./employee.mjs";
 import { OwnerBackupStore } from "./owner-backup.mjs";
@@ -26,6 +27,7 @@ const config = {
   loyaltyRedeemPointValueVnd: Number(process.env.LOYALTY_REDEEM_POINT_VALUE_VND || 500),
   loyaltyDraft: process.env.LOYALTY_DRAFT !== "false",
   menuDataFile: process.env.MENU_DATA_FILE || "",
+  availabilityDataFile: process.env.AVAILABILITY_DATA_FILE || path.join(process.cwd(), "data", "availability.json"),
   ownerDataFile: process.env.OWNER_REPORT_DATA_FILE || "",
   employeeDataFile: process.env.EMPLOYEE_DATA_FILE || "",
   ownerAccessCode: process.env.OWNER_ACCESS_CODE || "",
@@ -57,6 +59,7 @@ const loyalty = new LoyaltyStore({
   config: { earnVndPerPoint: config.loyaltyEarnVndPerPoint, redeemPointValueVnd: config.loyaltyRedeemPointValueVnd, draft: config.loyaltyDraft },
 });
 const menuStore = new MenuStore({ dataFile: config.menuDataFile });
+const availability = new AvailabilityStore({ dataFile: config.availabilityDataFile });
 const ownerReports = new OwnerReportStore({ dataFile: config.ownerDataFile });
 const employees = new EmployeeStore({ dataFile: config.employeeDataFile });
 const ownerBackups = new OwnerBackupStore({ dataFile: config.ownerBackupDataFile });
@@ -125,10 +128,38 @@ const server = http.createServer(async (req, res) => {
       const payload = await readJson(req);
       if (!payload) return json(res, 400, { error: "invalid_json" });
       const { booking, errors } = validateBooking(payload);
-      if (errors.length) return json(res, 422, { error: "invalid_booking", fields: errors });
+      // Web chỉ nhận đặt buổi tối; buổi trưa quán chỉ nhận qua điện thoại.
+      if (!errors.includes("time") && !availability.isWebBookableTime(booking.time)) errors.push("time_evening_only");
+      if (errors.length) return json(res, 422, { error: "invalid_booking", fields: errors, evening: availability.eveningWindow() });
       const result = bookingQueue.add(booking);
       if (result.full) return json(res, 503, { error: "queue_full" });
       return json(res, result.duplicate ? 200 : 201, { ok: true, id: result.item.id, duplicate: result.duplicate });
+    }
+    // ---- Lịch trống đặt bàn: exe đẩy lên, web đọc công khai ----
+    // GET công khai: chưa đồng bộ thì synced:false/status:not_synced để
+    // web ghi rõ giờ dự kiến, không bịa còn bàn. POST chỉ exe (khóa
+    // ingest) đẩy ảnh chụp {days:[{date,closed,note,slots:[{time,
+    // status:available|full|closed,tablesLeft,maxPeople}]}], eveningStart,
+    // eveningEnd} mỗi lần đồng bộ; {clear:true} để xóa ảnh chụp.
+    if (url.pathname === "/booking/availability") {
+      cors(res, req);
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      if (req.method === "GET") {
+        const peopleRaw = url.searchParams.get("people");
+        return json(res, 200, availability.getPublic({
+          date: url.searchParams.get("date") || "",
+          people: peopleRaw == null || peopleRaw === "" ? null : Number(peopleRaw),
+        }));
+      }
+      if (req.method === "POST") {
+        if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
+          return json(res, 403, { error: "forbidden" });
+        }
+        const payload = await readJson(req, 262144);
+        if (!payload) return json(res, 400, { error: "invalid_json" });
+        return json(res, 200, availability.set(payload));
+      }
+      return json(res, 405, { error: "method_not_allowed" });
     }
     if (url.pathname === "/booking/queue" || url.pathname === "/booking/ack") {
       if (!config.sumiIngestKey || !timingSafeEqualText(req.headers["x-sumi-ingest-key"] || "", config.sumiIngestKey)) {
@@ -356,6 +387,9 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         links: MANAGE_LINKS,
         menuSynced: Boolean(snap),
+        availabilitySynced: Boolean(availability.snapshot),
+        availabilitySyncedAt: availability.snapshot?.syncedAt || null,
+        bookingEvening: availability.eveningWindow(),
         menuSyncedAt: snap?.syncedAt || null,
         loyaltyDraft: config.loyaltyDraft,
         earnVndPerPoint: config.loyaltyEarnVndPerPoint,
@@ -385,6 +419,7 @@ const server = http.createServer(async (req, res) => {
           menu: menuStore.storageStatus(),
           owner: ownerReports.storageStatus(),
           booking: bookingQueue.storageStatus(),
+          availability: availability.storageStatus(),
           messenger: messengerInbox.storageStatus(),
           ownerBackups: ownerBackups.storageStatus(),
         },
