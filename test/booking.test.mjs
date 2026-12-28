@@ -48,8 +48,14 @@ test("email/Gmail tùy chọn: trống được, đúng vào hàng đợi, sai b
   const q = new BookingQueue();
   q.add(withEmail.booking);
   assert.equal(q.pull()[0].email, "khach@gmail.com");
-  // Nhóm trên 10 người vẫn là yêu cầu hợp lệ
-  assert.deepEqual(validateBooking({ ...good, people: "10+" }).errors, []);
+  // Gmail chỉ nhận @gmail.com: yahoo bị chặn
+  assert.ok(validateBooking({ ...good, email: "khach@yahoo.com" }).errors.includes("email"));
+  // Nhóm hơn 10 bắt buộc số người chính xác 11–60
+  assert.ok(validateBooking({ ...good, people: "10+" }).errors.includes("peopleExact"));
+  assert.ok(validateBooking({ ...good, people: "10+", peopleExact: 10 }).errors.includes("peopleExact"));
+  const large = validateBooking({ ...good, people: "10+", peopleExact: 14 });
+  assert.deepEqual(large.errors, []);
+  assert.equal(large.booking.peopleExact, 14);
 });
 
 import { bookingEmailConfigured, composeBookingDecisionEmail, sendBookingDecisionEmail } from "../src/booking-email.mjs";

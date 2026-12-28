@@ -68,9 +68,22 @@ test("exe đẩy lịch trống: lọc dữ liệu xấu, giờ hết bàn/đón
   assert.equal(l17.reason, "large_group_contact");
   // Khung hết bàn thật vẫn hết bàn kể cả nhóm đông
   assert.equal(large.days[0].slots.find((x) => x.time === "19:00").status, "full");
+  // Đúng 10 người, bàn lớn nhất 8 chỗ nhưng còn 3 bàn: ghép bàn được,
+  // không tự báo hết bàn
   const s17 = big.days[0].slots.find((x) => x.time === "17:00");
-  assert.equal(s17.status, "full");
-  assert.equal(s17.reason, "not_enough_seats");
+  assert.equal(s17.status, "available");
+  assert.equal(s17.joinTables, true);
+  assert.equal(s17.reason, "join_tables_contact");
+  // Còn đúng 1 bàn nhỏ hơn nhóm thì mới không đủ chỗ thật
+  const one = new AvailabilityStore({});
+  one.set({ days: [{ date: "2027-01-10", slots: [{ time: "17:00", status: "available", tablesLeft: 1, maxPeople: 6 }] }] });
+  const o17 = one.getPublic({ date: "2027-01-10", people: 10 }).days[0].slots[0];
+  assert.equal(o17.status, "full");
+  assert.equal(o17.reason, "not_enough_seats");
+  // Nhóm vừa một bàn vẫn còn bàn bình thường
+  const fit = s.getPublic({ date: "2027-01-10", people: 6 }).days[0].slots.find((x) => x.time === "17:00");
+  assert.equal(fit.status, "available");
+  assert.equal(fit.joinTables, undefined);
   // Ngày quán nghỉ: mọi khung không đặt web được
   const closed = s.getPublic({ date: "2027-01-11" });
   assert.equal(closed.days[0].closed, true);
@@ -148,7 +161,7 @@ test("HTTP: GET availability công khai, POST cần khóa ingest, POST /booking 
   assert.equal(lunch.status, 422);
   assert.ok(lunch.json.fields.includes("time_evening_only"));
   const dinner = await call("POST", "/booking", {
-    body: { date: "2027-01-10", time: "17:00", people: "10+", name: "Lan", phone: "0912345678", email: "lan@gmail.com", idempotencyKey: "avail-dinner" },
+    body: { date: "2027-01-10", time: "17:00", people: "10+", peopleExact: 14, name: "Lan", phone: "0912345678", email: "lan@gmail.com", idempotencyKey: "avail-dinner" },
   });
   assert.equal(dinner.status, 201);
   const badEmail = await call("POST", "/booking", {
