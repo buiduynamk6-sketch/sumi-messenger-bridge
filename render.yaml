@@ -33,3 +33,9 @@ services:
         value: "500"
       - key: LOYALTY_DRAFT
         value: "false"
+      - key: MENU_DATA_FILE
+        value: "/var/data/menu.json"
+      - key: OWNER_REPORT_DATA_FILE
+        value: "/var/data/owner-reports.json"
+      - key: OWNER_ACCESS_CODE
+        sync: false

@@ -92,3 +92,51 @@ ghi sự kiện ra đĩa trước khi gửi, mất mạng không mất, có mạ
 Chưa xong để chạy thật: deploy bản cầu nối này lên Render, app SUMI
 MANAGEMENT gửi sự kiện sau thanh toán/hủy/hoàn và kéo hàng đợi đổi điểm,
 Nam duyệt tỷ lệ điểm.
+
+
+## Kiến trúc chốt 28/12/2026: POS LAN là nguồn chính
+
+- POS chạy mạng LAN quán (máy chủ quán/exe), nhân viên cùng WiFi quán vào POS.
+- QR gọi món chỉ dùng mạng quán: QR trỏ địa chỉ LAN của máy chủ POS, khách
+  nối WiFi quán mới quét/mở được; ngoài mạng quán không gọi món được. QR
+  không đi qua cầu nối này và Chủ quán không nhập tay địa chỉ công khai.
+- Web SUMI xem qua internet: giới thiệu, thực đơn, đặt bàn, tra tích điểm.
+- Cầu nối này đồng bộ phần cần ra web: thực đơn/giá/hết món (POS đẩy lên),
+  đặt bàn web (app kéo về POS), tích điểm/đổi điểm. Mất internet POS/QR LAN
+  vẫn chạy, sự kiện xếp hàng phía app gửi tiếp khi có mạng.
+
+## Thực đơn đồng bộ POS -> web
+
+- `POST /menu` (khóa ingest): app đẩy ảnh chụp `{categories, items}` đúng
+  dạng thực đơn khách xem (món lẻ đang bán, giá, hết món, vị, nửa phần;
+  không giá vốn). Ảnh chụp mới thay ảnh cũ, ghi `syncedAt` + `version`.
+- `GET /menu` (công khai, CORS cho web SUMI): web đọc thực đơn/giá/hết món
+  mới nhất; chưa đồng bộ lần nào trả 404 `menu_not_synced`, web dùng thực
+  đơn tĩnh dự phòng.
+- Lưu JSON nguyên tử vào `MENU_DATA_FILE`; đĩa Render free là tạm, app đẩy
+  lại ở lần đồng bộ sau là khôi phục.
+
+## Khu riêng chủ quán: báo cáo kết ca
+
+Mỗi ngày kết ca, POS LAN đóng gói báo cáo ngày đẩy lên cầu nối; ở nhà mở
+`https://sumi-messenger-bridge.onrender.com/owner` đăng nhập bằng mã riêng
+chủ quán là xem được lịch sử các ngày. Không link trên web khách, trang
+`noindex`, dữ liệu nhạy cảm chỉ Chủ quán + Vợ chủ quán (app chỉ hai vai đó
+kết ca/đẩy được).
+
+- `POST /owner/reports` (khóa ingest): app đẩy `{reportId, bizDate,
+  shiftLabel, closedBy, closedAt, note, summary{revenue, invoiceCount,
+  cash, transfer, card, voidCount, voidAmount, refundCount, refundAmount,
+  guestCount, tableTurns, pointsEarned, pointsRedeemed}, topItems,
+  invoices, inventory{lowStock, soldOut}, reservations, staff}`. Chống
+  trùng theo `reportId`; mất mạng app xếp hàng đẩy tiếp.
+- `POST /owner/login` `{code}`: mã riêng chủ quán lấy từ biến
+  `OWNER_ACCESS_CODE` đặt trên Render (không nằm trong mã nguồn/chat);
+  chưa đặt mã thì khu chủ quán khóa hẳn (503). Sai mã giới hạn 10 lượt/10
+  phút/IP. Đúng mã nhận token phiên 12 giờ.
+- `GET /owner/reports`, `GET /owner/reports/<reportId>` (token chủ quán):
+  lịch sử và chi tiết báo cáo. Không token trả 401.
+
+Giới hạn: Render gói free đĩa là tạm, khởi động lại có thể mất báo cáo đã
+đẩy (app còn bản gốc, đẩy lại chống trùng). Mở quán thật cần Persistent
+Disk hoặc Postgres cho `OWNER_REPORT_DATA_FILE` (và các file dữ liệu khác).
