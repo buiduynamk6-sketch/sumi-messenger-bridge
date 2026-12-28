@@ -13,7 +13,8 @@ import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
 // Dấu bản để kiểm chứng Render đã chạy đúng bản mới (xem /health).
-const BRIDGE_BUILD = "2026-12-29-booking-restore-2";
+const BRIDGE_BUILD = "2026-12-29-booking-restore-3";
+const decisionInFlight = new Set(); // chống hai quyết định đồng thời gửi hai mail
 
 const config = {
   port: Number(process.env.PORT || 8080),
@@ -230,9 +231,27 @@ const server = http.createServer(async (req, res) => {
       if (item.decision === decision && item.emailStatus === "sent") {
         return json(res, 200, { ok: true, id: item.id, decision, emailStatus: "sent", duplicate: true });
       }
-      const sent = await sendBookingDecisionEmail({
-        booking: item, decision, extra, config: config.bookingEmail,
-      });
+      // Một đặt bàn chỉ một quyết định: quyết định trái chiều sau khi đã
+      // chốt không ghi đè, không gửi mail thứ hai mâu thuẫn mail đầu.
+      if (item.decision && item.decision !== decision) {
+        return json(res, 409, { ok: false, id: item.id, decision: item.decision, emailStatus: item.emailStatus || "", error: "decision_conflict" });
+      }
+      if (decisionInFlight.has(item.id)) {
+        return json(res, 409, { ok: false, id: item.id, decision, emailStatus: "email_pending", error: "decision_in_flight" });
+      }
+      decisionInFlight.add(item.id);
+      // Ghi quyết định + email_pending TRƯỚC khi gọi Brevo: Brevo lỗi hay
+      // tiến trình chết giữa chừng thì quyết định vẫn đứng, bấm lại chỉ
+      // gửi lại mail, không đổi trạng thái đặt bàn.
+      bookingQueue.recordDecision(item.id, { decision, ...extra, emailStatus: "email_pending" });
+      let sent;
+      try {
+        sent = await sendBookingDecisionEmail({
+          booking: item, decision, extra, config: config.bookingEmail,
+        });
+      } finally {
+        decisionInFlight.delete(item.id);
+      }
       bookingQueue.recordDecision(item.id, {
         decision, ...extra, emailStatus: sent.emailStatus, emailId: sent.emailId || "",
       });
