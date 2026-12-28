@@ -38,9 +38,11 @@ const config = {
   bookingDataFile: process.env.BOOKING_DATA_FILE || path.join(process.cwd(), "data", "booking.json"),
   messengerDataFile: process.env.MESSENGER_DATA_FILE || path.join(process.cwd(), "data", "messenger.json"),
   ownerBackupDataFile: process.env.OWNER_BACKUP_DATA_FILE || path.join(process.cwd(), "data", "owner-backups.json"),
-  // Mail xác nhận/từ chối đặt bàn qua Resend; chưa đặt hai biến đầu
+  // Mail xác nhận/từ chối đặt bàn qua Brevo (không cần tên miền)
+  // hoặc Resend; chưa đặt khóa + địa chỉ gửi
   // thì không gửi mail và app được báo rõ emailStatus:not_configured.
   bookingEmail: {
+    brevoApiKey: process.env.BREVO_API_KEY || "",
     resendApiKey: process.env.RESEND_API_KEY || "",
     from: process.env.BOOKING_EMAIL_FROM || "",
     replyTo: process.env.BOOKING_EMAIL_REPLY_TO || "",

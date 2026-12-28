@@ -1,18 +1,28 @@
 // Email xác nhận/từ chối đặt bàn gửi về Gmail khách khi quán bấm
 // Đồng ý nhận bàn hoặc Từ chối (hết bàn) trong app.
 //
-// Gửi mail thật qua Resend (https://resend.com) bằng fetch, không thêm
-// thư viện. Cần cấu hình trên Render:
-//   RESEND_API_KEY      khóa API Resend (bí mật, Nam tự dán trên Render)
-//   BOOKING_EMAIL_FROM  địa chỉ gửi đã xác minh tên miền, ví dụ
-//                       "SUMI YAKINIKU <datban@ten-mien-cua-quan>"
+// Gửi mail thật bằng fetch, không thêm thư viện. Ưu tiên Brevo vì
+// xác minh một địa chỉ gửi (Gmail của quán) là gửi cho khách được,
+// KHÔNG cần tên miền riêng; gói miễn phí 300 mail/ngày. Cấu hình:
+//   BREVO_API_KEY       khóa API Brevo (bí mật, dán trên Render)
+//   BOOKING_EMAIL_FROM  địa chỉ gửi đã xác minh trên Brevo, ví dụ
+//                       "SUMI YAKINIKU <buiduynamk6@gmail.com>"
 //   BOOKING_EMAIL_REPLY_TO (tùy chọn) địa chỉ khách trả lời về
-// Chưa cấu hình đủ hai biến đầu thì KHÔNG gửi gì và trả
+// Không có khóa Brevo thì dùng RESEND_API_KEY (Resend bắt xác minh
+// tên miền mới gửi cho khách được).
+// Chưa cấu hình đủ thì KHÔNG gửi gì và trả
 // emailStatus:"not_configured" để app hiện rõ "chưa gửi mail", tuyệt
 // đối không báo đã gửi khi chưa gửi thật.
 
 export function bookingEmailConfigured(config = {}) {
-  return Boolean(String(config.resendApiKey || "").trim() && String(config.from || "").trim());
+  const key = String(config.brevoApiKey || config.resendApiKey || "").trim();
+  return Boolean(key && String(config.from || "").trim());
+}
+
+export function parseFromAddress(from) {
+  const m = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(String(from || ""));
+  if (m) return { name: m[1].replace(/^"|"$/g, "") || "SUMI YAKINIKU", email: m[2] };
+  return { name: "SUMI YAKINIKU", email: String(from || "").trim() };
 }
 
 function peopleLabel(people) {
@@ -63,22 +73,23 @@ export async function sendBookingDecisionEmail({ booking, decision, extra = {}, 
   if (!to) return { ok: true, emailStatus: "no_email" };
   if (!bookingEmailConfigured(config)) return { ok: true, emailStatus: "not_configured" };
   const { subject, text } = composeBookingDecisionEmail(booking, decision, extra);
-  const body = { from: config.from, to: [to], subject, text };
-  if (config.replyTo) body.reply_to = config.replyTo;
+  const brevo = Boolean(String(config.brevoApiKey || "").trim());
+  const sender = parseFromAddress(config.from);
+  const replyTo = String(config.replyTo || sender.email || "").trim();
+  const url = brevo ? "https://api.brevo.com/v3/smtp/email" : "https://api.resend.com/emails";
+  const headers = brevo
+    ? { "api-key": config.brevoApiKey, "content-type": "application/json", accept: "application/json" }
+    : { authorization: `Bearer ${config.resendApiKey}`, "content-type": "application/json" };
+  const body = brevo
+    ? { sender, to: [{ email: to }], subject, textContent: text, ...(replyTo ? { replyTo: { email: replyTo } } : {}) }
+    : { from: config.from, to: [to], subject, text, ...(config.replyTo ? { reply_to: config.replyTo } : {}) };
   let res;
   try {
-    res = await fetchImpl("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${config.resendApiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
+    res = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body) });
   } catch {
     return { ok: false, emailStatus: "failed", error: "email_network_error" };
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { ok: false, emailStatus: "failed", error: `resend_${res.status}` };
-  return { ok: true, emailStatus: "sent", emailId: String(data.id || "") };
+  if (!res.ok) return { ok: false, emailStatus: "failed", error: `${brevo ? "brevo" : "resend"}_${res.status}` };
+  return { ok: true, emailStatus: "sent", emailId: String(data.messageId || data.id || ""), provider: brevo ? "brevo" : "resend" };
 }
