@@ -55,3 +55,40 @@ Không tự đăng ký dịch vụ trả phí. Nam cần tự tạo/chọn tài 
 8. Nhắn thử Page một tin đủ tên, số điện thoại, ngày, giờ, số người; kiểm tra đặt bàn và câu trả lời.
 
 Meta có thể yêu cầu xét duyệt quyền `pages_messaging` trước khi khách thật ngoài nhóm thử nghiệm nhắn được. Chỉ Nam, chủ Page, bấm xác nhận và gửi xét duyệt được.
+
+
+## Đặt bàn từ web SUMI (chuẩn bị, chưa nối app thật)
+
+- `POST /booking` nhận JSON `{date,time,people,name,phone,course,note,idempotencyKey}` từ web `https://sumi-yakiniku-son-la.onrender.com` (đổi bằng biến `WEB_ORIGIN`), kiểm tra dữ liệu, chống spam 5 lượt/10 phút/IP, đưa vào hàng đợi.
+- `GET /booking/queue` và `POST /booking/ack` `{id}` dành cho app quán kéo về, bắt buộc header `x-sumi-ingest-key` đúng `SUMI_INGEST_KEY`.
+- Hàng đợi hiện trong bộ nhớ: Render khởi động lại là mất yêu cầu chưa kéo. Trước khi dùng thật phải thay kho bền và nối app SUMI MANAGEMENT kéo/ack + xác nhận Messenger. Web hiện vẫn gửi đặt bàn qua Messenger soạn sẵn, chưa gọi endpoint này.
+
+## Tích điểm web ↔ app (làm 28/12/2026, chưa deploy bản này)
+
+App SUMI MANAGEMENT là nguồn chính của sổ điểm. Cầu nối giữ bản sao để web
+tra điểm và hàng đợi yêu cầu đổi điểm từ web cho app kéo về duyệt.
+
+- `POST /loyalty/members` (khóa ingest): app tạo/cập nhật khách, đặt PIN tra điểm.
+- `POST /loyalty/events` (khóa ingest): app gửi `earn` (amountVnd hoặc points),
+  `redeem`, `reverse` (đảo theo invoiceId gốc khi hủy thanh toán/hoàn tiền),
+  `adjust`. Chống trùng bằng `idempotencyKey` mặc định `loại:mã hóa đơn`.
+- `POST /loyalty/lookup` (web, CORS): số điện thoại + PIN, sai PIN trả lỗi chung,
+  giới hạn 10 lượt/10 phút/IP, trả token 15 phút + điểm/hạng/lịch sử/ưu đãi.
+- `POST /loyalty/redeem-request` (token): khách xin đổi, điểm bị giữ tạm.
+- `GET /loyalty/queue`, `POST /loyalty/ack` `{id,approved,reason}` (khóa ingest):
+  app kéo yêu cầu đổi, duyệt mới trừ điểm thật, ack lại không trừ hai lần.
+- `GET /loyalty/config`: tỷ lệ dự kiến + danh mục đổi, cờ `draft`.
+
+Tỷ lệ dự kiến chờ Nam duyệt: 10.000đ = 1 điểm, 1 điểm = 500đ khi đổi
+(hoàn khoảng 5%). Chỉnh bằng `LOYALTY_EARN_VND_PER_POINT`,
+`LOYALTY_REDEEM_POINT_VALUE_VND`, duyệt xong đặt `LOYALTY_DRAFT=false`.
+
+Lưu bền: `LOYALTY_DATA_FILE` ghi JSON nguyên tử. Render gói free đĩa là tạm,
+khởi động lại có thể mất bản sao trên cầu nối; mở quán thật phải gắn
+Persistent Disk (đường dẫn `/var/data`) hoặc Postgres, và app đồng bộ lại
+sổ điểm khi cầu nối trống. Hộp thư đi phía app: `src/app-loyalty-client.mjs`
+ghi sự kiện ra đĩa trước khi gửi, mất mạng không mất, có mạng gửi tiếp.
+
+Chưa xong để chạy thật: deploy bản cầu nối này lên Render, app SUMI
+MANAGEMENT gửi sự kiện sau thanh toán/hủy/hoàn và kéo hàng đợi đổi điểm,
+Nam duyệt tỷ lệ điểm.

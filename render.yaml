@@ -23,3 +23,13 @@ services:
         sync: false
       - key: OUTBOX_POLL_MS
         value: "10000"
+      - key: WEB_ORIGIN
+        value: "https://sumi-yakiniku-son-la.onrender.com"
+      - key: LOYALTY_DATA_FILE
+        value: "/var/data/loyalty.json"
+      - key: LOYALTY_EARN_VND_PER_POINT
+        value: "10000"
+      - key: LOYALTY_REDEEM_POINT_VALUE_VND
+        value: "500"
+      - key: LOYALTY_DRAFT
+        value: "false"
