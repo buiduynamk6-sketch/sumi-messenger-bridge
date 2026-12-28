@@ -261,3 +261,32 @@ thật cần Persistent Disk (đường dẫn `/var/data`, các biến `*_DATA_F
 - Lưu ý: khi đã dùng hàng đợi đặt bàn cho exe thì không cần
   `SUMI_APP_BASE_URL` nữa; cầu nối không gửi tin vào app cũ để một yêu cầu
   không bị tạo hai nơi.
+
+## Lịch trống đặt bàn buổi tối (28/12/2026, Nam chốt)
+
+Đặt bàn qua web **chỉ buổi tối** (mặc định nhận khách dự kiến
+17:00–21:00); buổi trưa quán chỉ nhận đặt qua điện thoại. Web khóa giờ
+trưa và không ghi số điện thoại chưa chốt. `POST /booking` ngoài khung
+tối trả 422 `time_evening_only` kèm `evening{start,end}`.
+
+- `POST /booking/availability` (khóa ingest `x-sumi-ingest-key`): exe POS
+  đẩy ảnh chụp lịch trống mỗi lần đồng bộ, dạng
+  `{timezone, slotMinutes, eveningStart, eveningEnd, days:[{date,
+  closed, note, slots:[{time, status:"available"|"full"|"closed",
+  tablesLeft, maxPeople}]}]}`. Exe là nguồn sự thật duy nhất về
+  còn/hết bàn; `tablesLeft:0` tự thành `full`. Ảnh chụp rỗng bị bỏ qua
+  (`ignored:true`), `{clear:true}` xóa ảnh chụp. Lưu JSON nguyên tử vào
+  `AVAILABILITY_DATA_FILE` (mặc định `data/availability.json`).
+- `GET /booking/availability` (công khai, CORS web SUMI; tùy chọn
+  `?date=YYYY-MM-DD&people=N`): trả `evening`, `lunch{webBooking:false}`,
+  `synced`, `status` (`not_synced`/`synced`/`stale` khi ảnh chụp cũ hơn
+  12 giờ), `syncedAt`, `days` với từng khung `webBookable` (khung trưa
+  luôn `false`; nhóm vượt `maxPeople` bị đánh dấu `full` +
+  `reason:"not_enough_seats"`).
+- Chưa có ảnh chụp thì `synced:false, status:"not_synced", days:[]` —
+  web ghi rõ chưa đồng bộ lịch trống thật, khung giờ chỉ là giờ dự kiến
+  chờ quán xác nhận, không bịa còn bàn. Web `dat-ban.html` hiện ○ còn
+  bàn / × hết bàn mờ khóa / ngày quán nghỉ theo dữ liệu này.
+- Việc còn lại phía exe (không sửa exe trong đợt này): khi đồng bộ, exe
+  tính lịch trống từ bàn/đặt bàn trong app rồi POST ảnh chụp như trên
+  cùng khóa ingest đang dùng cho `/menu`, `/booking/queue`.

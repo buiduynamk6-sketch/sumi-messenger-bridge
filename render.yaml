@@ -45,3 +45,5 @@ services:
         value: "/var/data/booking.json"
       - key: MESSENGER_DATA_FILE
         value: "/var/data/messenger.json"
+      - key: AVAILABILITY_DATA_FILE
+        value: "/var/data/availability.json"
