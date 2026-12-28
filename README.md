@@ -306,7 +306,11 @@ tối trả 422 `time_evening_only` kèm `evening{start,end}`.
   lần, không tạo đặt bàn trùng.
 - App quán bấm **Đồng ý nhận bàn** hoặc **Từ chối (hết bàn)** thì gọi
   `POST /booking/decision` `{id, decision:"accepted"|"rejected",
-  reason?, tableName?}` kèm khóa ingest. Cầu nối gửi email về Gmail
+  reason?, tableName?, booking:{...}}` kèm khóa ingest. App gửi kèm dữ
+  liệu đặt bàn của chính app nên cầu nối deploy lại mất hàng đợi (đĩa
+  Render free là tạm) vẫn khôi phục đúng id gốc và gửi mail được, không
+  trả `booking_not_found`; dạng phẳng của exe cũ
+  (`email/name/phone/people/reservedFor`) cũng được nhận. Cầu nối gửi email về Gmail
   khách (đồng ý: ngày giờ/bàn/set; từ chối: lý do hết bàn + mời chọn
   giờ khác), ghi `decision`/`emailStatus` vào hàng đợi, chống gửi hai
   lần cho cùng quyết định đã gửi thành công.
