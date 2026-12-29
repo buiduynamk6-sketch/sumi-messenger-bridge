@@ -2,6 +2,7 @@ import http from "node:http";
 import path from "node:path";
 import { Bridge, MessengerClient, MessengerInbox, SumiAppClient, timingSafeEqualText, verifyMetaSignature, verifyWebhookChallenge } from "./bridge.mjs";
 import { BookingQueue, normalizeDecisionBooking, validateBooking } from "./booking.mjs";
+import { guardBooking } from "./booking-guard.mjs";
 import { LoyaltyStore, signLookupToken, verifyLookupToken } from "./loyalty.mjs";
 import { MenuStore } from "./menu.mjs";
 import { AvailabilityStore } from "./availability.mjs";
@@ -13,7 +14,7 @@ import { OWNER_PAGE_HTML } from "./owner-page.mjs";
 import { MANAGE_LINKS, MANAGE_PAGE_HTML } from "./manage-page.mjs";
 
 // Dấu bản để kiểm chứng Render đã chạy đúng bản mới (xem /health).
-const BRIDGE_BUILD = "2026-12-29-booking-restore-3";
+const BRIDGE_BUILD = "2026-12-29-booking-guard-1";
 const decisionInFlight = new Set(); // chống hai quyết định đồng thời gửi hai mail
 
 const config = {
@@ -146,6 +147,11 @@ const server = http.createServer(async (req, res) => {
       // Web chỉ nhận đặt buổi tối; buổi trưa quán chỉ nhận qua điện thoại.
       if (!errors.includes("time") && !availability.isWebBookableTime(booking.time)) errors.push("time_evening_only");
       if (errors.length) return json(res, 422, { error: "invalid_booking", fields: errors, evening: availability.eveningWindow() });
+      // Gửi lại cùng idempotencyKey (mạng chập chờn) là bản gốc, không chặn.
+      const isRetry = booking.idempotencyKey && bookingQueue.items.some((i) => i.idempotencyKey === booking.idempotencyKey);
+      const guard = isRetry ? { action: "accept" } : guardBooking({ payload, booking, items: bookingQueue.items });
+      if (guard.action === "drop") return json(res, 201, { ok: true, id: "00000000-0000-4000-8000-000000000000", duplicate: false });
+      if (guard.action === "reject") return json(res, guard.status, { error: guard.error });
       const result = bookingQueue.add(booking);
       if (result.full) return json(res, 503, { error: "queue_full" });
       return json(res, result.duplicate ? 200 : 201, { ok: true, id: result.item.id, duplicate: result.duplicate });
